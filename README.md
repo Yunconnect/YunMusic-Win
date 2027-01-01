@@ -1,4 +1,4 @@
-# LenoMusic — 音乐下载器
+# 云联音乐宝盒 YunMusic-Win — 音乐下载器
 
 多音源的音乐搜索、**边下边播**与下载工具。Windows / Linux 都是**单文件**，双击即用，不需要安装运行时。
 
@@ -23,8 +23,8 @@
 
 | 平台 | 文件 | 用法 |
 | --- | --- | --- |
-| Windows x64 | `LenoMusic.exe` | 双击运行 |
-| Linux x64 | `LenoMusic-linux-x64` | `chmod +x LenoMusic-linux-x64` 后运行 |
+| Windows x64 | `YunMusic-Win-v0.2.15.1.exe` | 双击运行 |
+| Linux x64 | `YunMusic-Win-v0.2.15.1-linux-x64` | `chmod +x LenoMusic-linux-x64` 后运行 |
 | macOS（Intel / Apple Silicon） | 见社区原生客户端 | [skywong-55/LenoMusic-for-Mac](https://github.com/skywong-55/LenoMusic-for-Mac) |
 
 单文件内嵌图标、原生库和资源，首次运行解包到用户缓存目录。

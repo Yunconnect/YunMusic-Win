@@ -458,7 +458,7 @@ struct MusicDlApp {
                 if info.len() == 3 {
                     updateVer = _str(info[0])
                     updateUrl = _str(info[1])
-                    titleBar.set_title("Leno 音乐下载器  v" + ver.APP_VERSION + "  ·  新版本 v" + updateVer)
+                    titleBar.set_title("云联音乐宝盒  v" + ver.APP_VERSION + "  ·  新版本 v" + updateVer)
                     stateLbl.set_text("发现新版本 v" + updateVer + "（当前 v" + ver.APP_VERSION + "）")
                     SDL3.msgBoxIn(win, "发现新版本", [
                         "当前版本：v" + ver.APP_VERSION,
@@ -1018,7 +1018,7 @@ struct MusicDlApp {
         Theme cth = SDL3.getTheme()
         bool cdk = cth.name == "dark"
         titleBar = SDL3.createTitleBar({
-            title: "Leno 音乐下载器  v" + ver.APP_VERSION, h: 36, font_size: 15, icon_size: 19,
+            title: "云联音乐宝盒  v" + ver.APP_VERSION, h: 36, font_size: 15, icon_size: 19,
             // ★ 标题前的应用图标（2026-10-07 新增）：只有文字时标题前面空一块、观感差 ✗
             //   与文字**整体**居中/左对齐，尺寸比窗口按钮图标略大一点（18 vs 16 ✓）
             title_icon: iconApp, title_icon_size: 20,
@@ -1183,7 +1183,7 @@ struct MusicDlApp {
     // ★ 2026-12-26：托盘「退出」—— 与点 ✕ 同口径（下载中先拦，免得留下半截文件 ✓）
     func onTrayExit() {
         if downloadingNow() {
-            SDL3.showMessageBox("LenoMusic",
+            SDL3.showMessageBox("YunMusic",
                 "还有下载在跑（关闭下载窗口只是转入后台继续）—— 先在下载窗口点「取消」再退出，免得留下半截文件", 0)
             return
         }
@@ -1284,7 +1284,7 @@ struct MusicDlApp {
         int h0 = dlset.WIN_H_DEF
         if cfg.winW > 0 { w0 = cfg.winW }
         if cfg.winH > 0 { h0 = cfg.winH }
-        win = SDL3.createWindow({title: "Leno 音乐下载器", w: w0, h: h0, flags: 0x20})
+        win = SDL3.createWindow({title: "云联音乐宝盒", w: w0, h: h0, flags: 0x20})
         if not win.ok {
             SDL3.ttfQuit()
             return
@@ -1310,7 +1310,7 @@ struct MusicDlApp {
         // ★ 2026-12-26：系统托盘（图标与任务栏图标同一张 ✓；设置里可关 ✓ cfg.trayEnabled）
         //   创建失败（无托盘宿主等）⇒ trayOk=false ⇒ 关闭到托盘自动失效 ✓（不拦关闭 ✗）
         if cfg.trayEnabled {
-            trayOk = tray.init(dirs.join(dirs.res_dir(), "images", "index.png"), "LenoMusic")
+            trayOk = tray.init(dirs.join(dirs.res_dir(), "images", "index.png"), "YunMusic")
             if not trayOk { print("[musicdl] 系统托盘创建失败 ⇒ 退回仅窗口模式（点 ✕ = 退出）") }
         }
 
@@ -2005,8 +2005,8 @@ main() {
     //   **可执行文件名**（实测：产物改名 ⇒ 匹配悄悄断 ✗）。setAppId 把身份与文件名
     //   解耦（LenoSDL3 ≥ 0.2.0）；值必须与 resource.toml `[pack] app_id` 一致（打包器
     //   按它生成 .desktop ✓）。SDL_Init 是建窗口时懒触发的 ⇒ main() 最前面调即安全 ✓。
-    SDL3.setAppId("LenoMusic")
-    SDL3.setAppName("LenoMusic")
+    SDL3.setAppId("YunMusic")
+    SDL3.setAppName("YunMusic")
 
     var ex = _env("DEXIT")
     if ex != null { gExitTicks = _int(_str(ex)) }

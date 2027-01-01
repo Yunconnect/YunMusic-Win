@@ -26,7 +26,7 @@ const DEFAULT_LIMIT = 10
 
 // ==================== 帮助 ====================
 func printhelp() {
-    print("musicdl (Leno) v" + VERSION + " — 音乐下载器，当前支持：酷我（音频 + 歌词）")
+    print("musicdl (YunMusic) v" + VERSION + " — 云联音乐宝盒，当前支持：酷我（音频 + 歌词）")
     print("")
     print("用法: leno.exe musicdl.leno [选项] <关键词...>")
     print("")
@@ -162,7 +162,7 @@ main() {
     // 必须先建目录：downloadResume 在目录不存在时是**抛异常**而不是返回 -1
     dirs.mkdir_p(outdir)
 
-    print("musicdl (Leno) v" + VERSION + "  源=酷我")
+    print("musicdl (YunMusic) v" + VERSION + "  源=酷我")
     print("关键词 : " + keyword)
     print("搜索条数: " + limit)
     print("输出目录: " + outdir)

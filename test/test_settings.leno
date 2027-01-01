@@ -170,9 +170,9 @@ main() {
     assert_eq(cfg.save(inst2), true)
     assert_eq(cfg.load().instantSearch, false)     // 老配置缺键 / 关掉 ⇒ 默认关 ✓
 
-    // ---- 黑夜模式（★ 2026-12-29；默认关）----
+    // ---- 黑夜模式（★ 2026-12-29；云联音乐宝盒默认开）----
     DlSettings dk0 = new DlSettings()
-    assert_eq(dk0.dark, false)
+    assert_eq(dk0.dark, true)
     DlSettings dk1 = new DlSettings()
     dk1.dark = true
     assert_eq(cfg.save(dk1), true)
