@@ -1,0 +1,575 @@
+// dl_license.leno — 云联音乐宝盒专用一机一码（纯逻辑：机器码 + license.dat 验签 + 到期判断）
+//
+// 口径（与阿里云盘那套**专用隔离**，不要混用）：
+//   · 公钥是云联音乐宝盒**专用** RSA-2048 公钥（下方 PUB_N_HEX），与阿里云盘同步系统的
+//     license-public.pem **不是同一把**；本软件的 license.dat 只能用本软件专用注册机签发，
+//     阿里那套注册机签的授权在本软件一律验签失败，反之亦然。
+//   · 私钥**不在**本仓库、**不在**客户端 exe 里，只留在专用注册机里（注册机单独保管/分发）。
+//   · 机器码格式与阿里参考一致：YL1-<32hex>-<32hex>-<32hex>，三段分别是
+//     MachineGuid / BIOS UUID / C 盘卷序列号，各取 SHA-256 前 16 字节大写 hex；
+//     匹配规则：至少 2 段一致才算本机（容忍换一个硬件）。
+//   · license.dat 是文本 Properties 式 key=value（UTF-8），字段：format=1、license_id、
+//     issued_at(yyyy-MM-dd)、expires_at(PERMANENT 或 yyyy-MM-dd 或 yyyy-MM-dd HH:mm)、
+//     machine_guid_hash、bios_uuid_hash、system_volume_hash、signature(Base64)。
+//     签名原文 = 前 7 行（每行以 \n 结尾，不含 signature 行），算法 SHA256withRSA(PKCS#1 v1.5)。
+//   · 存放位置：与 settings.json 同目录（dl_settings.store_path() 的 dirname 下）license.dat。
+//   · 到期判断用在线北京时间（HTTP Date 头多源交叉，见 online_beijing_epoch）：
+//     取不到足够时间源 ⇒ 判无效停机（防改系统时钟绕过）；日期型到期是截止日全天有效，
+//     分钟型精确到分钟（与阿里参考 LicenseData.isExpired 同口径）。
+//
+// 本文件不 import SDL3（纯逻辑，可单测）；界面拦截在 dl_license_win.leno。
+import strings
+import dirs
+import files
+import times
+import maths
+import "Crypto" as crypto
+import "Sys" as Sys
+import "WebNet" as net
+import "./crypto_math.leno" as cm
+import "./dl_settings.leno" as dlset
+
+use net.(Response, HttpClient)
+
+// 云联音乐宝盒专用公钥模数（2048 位；公钥不是密钥，可以进仓库/客户端）。
+// 与阿里云盘同步系统那套公钥不同 —— 混用会互相验签失败，这是刻意的产品隔离。
+const PUB_N_HEX = "b49e98e97182a805dac0fdfa90cc27bbd742185a63b5c2e2612386cb654e3e67043d5e56231b83760873fd2326c290777fdf2cd2c592745a10a1b7a5b762666fb22c420e378a105492d19eb7a248c7da00779ca2b110a1926f69000418dd75554955f10fc1387190ac45187b949ddbea6ed911e2b94db5150df5eeb89888228c508ef9d85b71e576daecca05aacee6410f7cca086204a0a11f780ed243b7ec0ef8f099292d1e0b2ba14888a73b94ef536574123b4ae8d7da500d1014031bae4c29c0601fd798b76f4c968df293382c21cb8b82de53932e1fcb69fb24d11e4b2eb77b267199c7b0f01cecdabe531751189b5dbb39c5bbbc458ba8c308926ebf81"
+const PUB_E = 65537
+const LICENSE_NAME = "license.dat"
+const CONTACT_QQ = "28272213"
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+// 授权文件完整路径（与 settings.json 同目录；目录由 dl_settings 唯一定义，别在这里另拼）
+export func license_path(): string {
+    return dirs.join(dirs.dirname(dlset.store_path()), LICENSE_NAME)
+}
+
+// ==================== 机器码 ====================
+
+// 归一化：去全部空白、转大写（与阿里参考 MachineCode.normalize 同口径）
+func lic_norm(string v): string {
+    string out = ""
+    int i = 0
+    while i < v.len() {
+        string ch = v.slice(i, i + 1)
+        if ch != " " and ch != "\t" and ch != "\r" and ch != "\n" {
+            out = out + ch
+        }
+        i = i + 1
+    }
+    return out.trim().to_upper()
+}
+
+// 单段哈希：SHA-256(归一化值) 前 16 字节大写 hex（32 字符）
+func comp_hash(string raw): string {
+    string n = lic_norm(raw)
+    if n == "" { return "" }
+    string h = crypto.sha256(n).to_upper()
+    return h.slice(0, 32)
+}
+
+func extract_guid(string v): string {
+    int i = 0
+    string low = v.to_lower()
+    while i + 36 <= low.len() {
+        string s = low.slice(i, i + 36)
+        bool ok = true
+        int k = 0
+        while k < 36 {
+            string c = s.slice(k, k + 1)
+            if k == 8 or k == 13 or k == 18 or k == 23 {
+                if c != "-" { ok = false }
+            } else if strings.find("0123456789abcdef", c) < 0 {
+                ok = false
+            }
+            k = k + 1
+        }
+        if ok { return s }
+        i = i + 1
+    }
+    return ""
+}
+
+func extract_serial(string v): string {
+    int i = 0
+    string low = v.to_lower()
+    while i + 9 <= low.len() {
+        string s = low.slice(i, i + 9)
+        bool ok = true
+        int k = 0
+        while k < 9 {
+            if k == 4 {
+                if s.slice(k, k + 1) != "-" { ok = false }
+            } else if strings.find("0123456789abcdef", s.slice(k, k + 1)) < 0 {
+                ok = false
+            }
+            k = k + 1
+        }
+        if ok { return s }
+        i = i + 1
+    }
+    return ""
+}
+
+func value_of(string output, string key): string {
+    string prefix = key + "="
+    Array[string] lines = output.split("\n")
+    int i = 0
+    while i < lines.len() {
+        string line = lines[i].trim()
+        if line.starts_with(prefix) {
+            return line.slice(prefix.len(), line.len()).trim()
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+func sys_exec_out(string cmd, int timeoutMs): string {
+    try {
+        Dict r = Sys.exec(cmd, timeoutMs)
+        var o = r.get("out", "")
+        if o is string => s { return s }
+    } catch e {
+        return ""
+    }
+    return ""
+}
+
+// 当前机器码 YL1-三段；任一段取不到 ⇒ 空串（调用方提示管理员身份重启/联系处理）
+export func current_machine_code(): string {
+    if _os() != "windows" { return "" }
+    // 三条独立命令分别取（与阿里参考 MachineCode.current 的回退口径一致）：
+    //   MachineGuid 走 reg query（HKLM 普通用户可读，不必起 PowerShell）；
+    //   BIOS UUID 走 wmic csproduct；C 盘卷序列号走 vol C:。
+    //   任一条失败只影响该段，再用 PowerShell 兜底补那一段。
+    string guid = extract_guid(sys_exec_out("reg query \"HKLM\\SOFTWARE\\Microsoft\\Cryptography\" /v MachineGuid", 4000))
+    string bios = extract_guid(sys_exec_out("wmic csproduct get UUID", 4000))
+    string vol = extract_serial(sys_exec_out("cmd /c vol C:", 4000))
+    if guid == "" or bios == "" or vol == "" {
+        string ps = "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"$g=(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Cryptography').MachineGuid; $b=(Get-CimInstance Win32_ComputerSystemProduct).UUID; $v=(Get-CimInstance Win32_LogicalDisk -Filter \\\"DeviceID='C:'\\\").VolumeSerialNumber; Write-Output ('MACHINE_GUID=' + $g); Write-Output ('BIOS_UUID=' + $b); Write-Output ('VOLUME_SERIAL=' + $v)\""
+        string snap = sys_exec_out(ps, 8000)
+        if guid == "" { guid = extract_guid(value_of(snap, "MACHINE_GUID")) }
+        if bios == "" { bios = extract_guid(value_of(snap, "BIOS_UUID")) }
+        if vol == "" { vol = extract_serial(value_of(snap, "VOLUME_SERIAL")) }
+    }
+    if guid == "" or bios == "" or vol == "" { return "" }
+    return "YL1-" + comp_hash(guid) + "-" + comp_hash(bios) + "-" + comp_hash(vol)
+}
+
+// 机器码拆三段（格式不对 ⇒ 空数组）
+export func code_parts(string code): Array[string] {
+    string c = code.trim().to_upper()
+    if not c.starts_with("YL1-") { return [] }
+    Array[string] p = c.split("-")
+    if p.len() != 4 { return [] }
+    int i = 1
+    while i < 4 {
+        if p[i].len() != 32 { return [] }
+        i = i + 1
+    }
+    return p
+}
+
+// 两台机器码至少匹配几段（0..3）
+export func matching_count(string a, string b): int {
+    Array[string] pa = code_parts(a)
+    Array[string] pb = code_parts(b)
+    if pa.len() != 4 or pb.len() != 4 { return 0 }
+    int n = 0
+    int i = 1
+    while i < 4 {
+        if pa[i] == pb[i] { n = n + 1 }
+        i = i + 1
+    }
+    return n
+}
+
+// ==================== license.dat 解析 ====================
+
+export struct LicInfo {
+    string licenseId = ""
+    string issuedAt = ""
+    string expiresAt = ""
+    string guidHash = ""
+    string biosHash = ""
+    string volHash = ""
+    string signature = ""
+    string machineCode = ""
+}
+
+// 读文本并按 key=value 解析（跳过空行/注释行 #；值去首尾空白）
+func parse_props(string text): Dict {
+    Dict m = {}
+    Array[string] lines = text.split("\n")
+    int i = 0
+    while i < lines.len() {
+        string line = lines[i].trim()
+        if line != "" and not line.starts_with("#") {
+            int eq = line.find("=")
+            if eq > 0 {
+                string k = line.slice(0, eq).trim()
+                string v = line.slice(eq + 1, line.len()).trim()
+                m[k] = v
+            }
+        }
+        i = i + 1
+    }
+    return m
+}
+
+func prop(Dict m, string k): string {
+    var v = m.get(k, "")
+    if v is string => s { return s }
+    return ""
+}
+
+func is_hex32(string v): bool {
+    if v.len() != 32 { return false }
+    string u = v.to_upper()
+    int i = 0
+    while i < 32 {
+        if strings.find("0123456789ABCDEF", u.slice(i, i + 1)) < 0 { return false }
+        i = i + 1
+    }
+    return true
+}
+
+// 校验指定文件：返回 LicInfo（字段全空 = 文件无效）；文件不存在时 exists=false
+export func load_license(string path, bool exists): LicInfo {
+    LicInfo li = new LicInfo()
+    if not exists { return li }
+    string text = ""
+    try {
+        text = files.read(path)
+    } catch e {
+        return li
+    }
+    Dict m = parse_props(text)
+    if prop(m, "format") != "1" { return li }
+    li.licenseId = prop(m, "license_id")
+    li.issuedAt = prop(m, "issued_at")
+    li.expiresAt = prop(m, "expires_at")
+    li.guidHash = prop(m, "machine_guid_hash").to_upper()
+    li.biosHash = prop(m, "bios_uuid_hash").to_upper()
+    li.volHash = prop(m, "system_volume_hash").to_upper()
+    li.signature = prop(m, "signature")
+    if li.licenseId == "" or li.issuedAt == "" or li.expiresAt == "" { return new LicInfo() }
+    if not is_hex32(li.guidHash) or not is_hex32(li.biosHash) or not is_hex32(li.volHash) { return new LicInfo() }
+    li.machineCode = "YL1-" + li.guidHash + "-" + li.biosHash + "-" + li.volHash
+    return li
+}
+
+// 签名原文（与注册机逐字节一致：6 行字段 + 每行 \n；signature 不参与）
+export func canonical_payload(LicInfo li): string {
+    return "format=1\n"
+        + "license_id=" + li.licenseId + "\n"
+        + "issued_at=" + li.issuedAt + "\n"
+        + "expires_at=" + li.expiresAt + "\n"
+        + "machine_guid_hash=" + li.guidHash + "\n"
+        + "bios_uuid_hash=" + li.biosHash + "\n"
+        + "system_volume_hash=" + li.volHash + "\n"
+}
+
+// ==================== RSA 公钥验签（PKCS#1 v1.5 + SHA-256）====================
+
+// SHA-256 的 DigestInfo 前缀（DER：SEQUENCE{SEQUENCE{OID sha256,NULL},OCTET STRING}）
+const SHA256_DER_PREFIX = "3031300d060960864801650304020105000420"
+
+export func rsa_verify(string payload, string sigB64): bool {
+    string sig = sigB64.trim()
+    if sig == "" { return false }
+    Array[int] sigBytes = []
+    try {
+        sigBytes = strings.to_bytes(strings.from_base64(sig))
+    } catch e {
+        return false
+    }
+    if sigBytes.len() != 256 { return false }
+    int s = cm.hex2int(crypto.bytes_to_hex(sigBytes))
+    int m = maths.pow_mod(s, PUB_E, cm.hex2int(PUB_N_HEX))
+    string emHex = strings.pad_start(cm.int2hex(m), 512, "0")
+    Array[int] em = crypto.hex_to_bytes(emHex)
+    if em.len() != 256 { return false }
+    // EM = 00 01 FF..FF 00 || DigestInfo || H(payload)
+    if em[0] != 0 or em[1] != 1 { return false }
+    int i = 2
+    while i < em.len() {
+        if em[i] == 0 { break }
+        if em[i] != 255 { return false }
+        i = i + 1
+    }
+    if i >= em.len() { return false }
+    int tailLen = 19 + 32
+    if em.len() - (i + 1) != tailLen { return false }
+    string tailHex = crypto.bytes_to_hex(em.slice(i + 1, em.len()))
+    string expect = SHA256_DER_PREFIX + crypto.sha256(payload)
+    return tailHex.to_lower() == expect.to_lower()
+}
+
+// ==================== 在线北京时间 ====================
+
+func http_date_epoch(string s): int {
+    string t = s.trim()
+    int comma = t.find(",")
+    if comma >= 0 {
+        if comma + 2 > t.len() - 1 { return -1 }
+        t = t.slice(comma + 2, t.len()).trim()
+    }
+    Array[string] p = t.split(" ")
+    if p.len() < 4 { return -1 }
+    int d = _int(p[0])
+    int mon = 0
+    int mi = 0
+    while mi < MONTHS.len() {
+        if p[1] == MONTHS[mi] { mon = mi + 1 }
+        mi = mi + 1
+    }
+    int y = _int(p[2])
+    Array[string] hms = p[3].split(":")
+    if d <= 0 or mon <= 0 or y <= 0 or hms.len() != 3 { return -1 }
+    int hh = _int(hms[0])
+    int mm = _int(hms[1])
+    int ss = _int(hms[2])
+    int yy = y - (if mon <= 2 then 1 else 0)
+    int era = yy / 400
+    int yoe = yy - era * 400
+    int mp = mon + (if mon > 2 then -3 else 9)
+    int doy = (153 * mp + 2) / 5 + d - 1
+    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    int days = era * 146097 + doe - 719468
+    return days * 86400 + hh * 3600 + mm * 60 + ss
+}
+
+func fetch_date_epoch(string url): int {
+    int epoch = -1
+    HttpClient client = net.createClient()
+    try {
+        client.setTimeout(5000)
+        Response r = client.get(url)
+        if r.ok() {
+            epoch = http_date_epoch(r.getHeader("date"))
+        }
+    } catch e {
+        epoch = -1
+    }
+    try { client.close() } catch e2 { epoch = epoch }
+    return epoch
+}
+
+// 在线北京时间（UTC epoch 秒 + 8 小时后按字符串比较日期即可）：
+// 依次问 alipan/aliyun 的 https、http Date 头，两个源差 ≤120 秒才认（取中值）；都失败 ⇒ -1
+// 模块级缓存：上次成功结果 + 本机时钟读数，45 秒内直接返回缓存推进值（守卫 15 秒复核不反复联网）；
+// 缓存推进用本机时钟差值 —— 系统时钟被回拨会让推进值偏小 ⇒ 判“早于签发”停机，不会误放行 ✓
+int gTimeCacheEpoch = -1
+int gTimeCacheLocal = -1
+
+export func online_beijing_epoch(): int {
+    if gTimeCacheEpoch > 0 {
+        int nowLocal = times.now()
+        int age = nowLocal - gTimeCacheLocal
+        if age >= 0 and age <= 45 { return gTimeCacheEpoch + age }
+    }
+    Array[string] urls = [
+        "https://www.alipan.com/", "https://www.aliyun.com/",
+        "http://www.alipan.com/", "http://www.aliyun.com/"
+    ]
+    Array[int] vals = []
+    int i = 0
+    while i < urls.len() {
+        int e = fetch_date_epoch(urls[i])
+        if e > 0 { vals.add(e) }
+        i = i + 1
+    }
+    int found = -1
+    int a = 0
+    while a < vals.len() {
+        int b = a + 1
+        while b < vals.len() {
+            int lo = vals[a]
+            int hi = vals[b]
+            if hi < lo { int t = lo; lo = hi; hi = t }
+            if hi - lo <= 120 and found < 0 { found = (lo + hi) / 2 }
+            b = b + 1
+        }
+        a = a + 1
+    }
+    if found > 0 {
+        gTimeCacheEpoch = found
+        gTimeCacheLocal = times.now()
+    }
+    return found
+}
+
+// UTC epoch 秒 → 北京时间字符串（+8h 纯算术；fmt 只支持 "%Y-%m-%d" / "%Y-%m-%d %H:%M"）
+export func beijing_format(int epochUtc, string fmt): string {
+    int t = epochUtc + 8 * 3600
+    int secs = t % 86400
+    int days = (t - secs) / 86400
+    int zz = days + 719468
+    int era = zz / 146097
+    int doe = zz - era * 146097
+    int yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    int y = yoe + era * 400
+    int doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    int mp = (5 * doy + 2) / 153
+    int d = doy - (153 * mp + 2) / 5 + 1
+    int m = mp + (if mp < 10 then 3 else -9)
+    if m <= 2 { y = y + 1 }
+    string ys = _str(y)
+    while ys.len() < 4 { ys = "0" + ys }
+    string ms = _str(m)
+    if ms.len() < 2 { ms = "0" + ms }
+    string ds = _str(d)
+    if ds.len() < 2 { ds = "0" + ds }
+    string date = ys + "-" + ms + "-" + ds
+    if fmt == "%Y-%m-%d" { return date }
+    int hh = secs / 3600
+    int mm = (secs % 3600) / 60
+    string hs = _str(hh)
+    if hs.len() < 2 { hs = "0" + hs }
+    string mns = _str(mm)
+    if mns.len() < 2 { mns = "0" + mns }
+    return date + " " + hs + ":" + mns
+}
+
+// ==================== 到期判断 ====================
+
+export func is_permanent(LicInfo li): bool {
+    return li.expiresAt.to_upper() == "PERMANENT"
+}
+
+// nowBj = 在线北京时间 "%Y-%m-%d %H:%M"（或仅日期）；issuedAt 是 yyyy-MM-dd
+export func is_expired(LicInfo li, string nowBj): bool {
+    if is_permanent(li) { return false }
+    if li.expiresAt.len() == 10 {
+        string today = nowBj.slice(0, 10)
+        return today > li.expiresAt
+    }
+    return nowBj < li.expiresAt
+}
+
+export func is_before_issued(LicInfo li, string nowBj): bool {
+    string today = nowBj.slice(0, 10)
+    return today < li.issuedAt
+}
+
+// ==================== 总校验 ====================
+
+export struct LicResult {
+    bool valid = false
+    string status = "INVALID"   // VALID / MISSING / EXPIRED / TIME_UNAVAILABLE / INVALID
+    string message = ""
+    LicInfo lic = new LicInfo()
+    string machineCode = ""
+}
+
+func invalid_result(string status, string msg, string code): LicResult {
+    LicResult r = new LicResult()
+    r.valid = false
+    r.status = status
+    r.message = msg
+    r.machineCode = code
+    return r
+}
+
+// 校验指定 license 文件（path）；nowEpochUtc<0 时内部取在线时间（导入/守卫复用时可传缓存值）
+export func verify_license_file(string path, int nowEpochUtc): LicResult {
+    string code = current_machine_code()
+    bool exists = false
+    try { exists = files.exists(path) } catch e { exists = false }
+    if code == "" {
+        return invalid_result("INVALID", "无法读取本机授权信息，请以管理员身份重新启动程序，或联系QQ:" + CONTACT_QQ + "处理。", code)
+    }
+    if not exists {
+        return invalid_result("MISSING", "未检测到一机一码授权文件。\n请联系QQ:" + CONTACT_QQ + "获取授权后重新启动程序。\n本机机器码：" + code, code)
+    }
+    LicInfo li = load_license(path, true)
+    if li.licenseId == "" {
+        return invalid_result("INVALID", "授权文件无效，请联系QQ:" + CONTACT_QQ + "重新获取授权。\n程序将停止运行。", code)
+    }
+    if not rsa_verify(canonical_payload(li), li.signature) {
+        return invalid_result("INVALID", "授权文件签名无效，请联系QQ:" + CONTACT_QQ + "重新获取授权。\n程序将停止运行。", code)
+    }
+    if matching_count(code, li.machineCode) < 2 {
+        return invalid_result("INVALID", "本机硬件信息与授权不匹配，请联系QQ:" + CONTACT_QQ + "重新授权。\n本机机器码：" + code, code)
+    }
+    int nowUtc = nowEpochUtc
+    if nowUtc <= 0 { nowUtc = online_beijing_epoch() }
+    if nowUtc <= 0 {
+        return invalid_result("TIME_UNAVAILABLE", "无法获取在线北京时间，请检查网络连接后重新启动程序。\n程序将停止运行。", code)
+    }
+    string nowBj = beijing_format(nowUtc, "%Y-%m-%d %H:%M")
+    if is_before_issued(li, nowBj) {
+        return invalid_result("INVALID", "在线北京时间早于授权签发日期，请检查网络连接后重新启动程序。\n程序将停止运行。", code)
+    }
+    if is_expired(li, nowBj) {
+        LicResult r = invalid_result("EXPIRED", "授权已到期，请联系QQ:" + CONTACT_QQ + "续费授权。\n程序将停止运行。", code)
+        r.lic = li
+        return r
+    }
+    LicResult ok = new LicResult()
+    ok.valid = true
+    ok.status = "VALID"
+    ok.message = "授权有效"
+    ok.lic = li
+    ok.machineCode = code
+    return ok
+}
+
+// 当前正式授权文件校验（启动拦截、到期守卫共用）
+export func verify_current(int nowEpochUtc): LicResult {
+    return verify_license_file(license_path(), nowEpochUtc)
+}
+
+// 导入授权：先写同目录 license.dat.new 并全量校验，通过才替换正式文件；失败删临时文件并回错误信息（空串=成功）
+export func import_license(string srcPath): string {
+    if srcPath == "" { return "请选择有效的授权文件" }
+    bool srcOk = false
+    try { srcOk = files.exists(srcPath) } catch e { srcOk = false }
+    if not srcOk { return "请选择有效的授权文件" }
+    string dest = license_path()
+    string dir = dirs.dirname(dest)
+    try { dirs.mkdir_p(dir) } catch e2 { return "无法创建授权目录" }
+    string tmp = dirs.join(dir, LICENSE_NAME + ".new")
+    string content = ""
+    try {
+        content = files.read(srcPath)
+        files.write(tmp, content)
+    } catch e3 {
+        return "授权文件读取失败"
+    }
+    LicResult r = verify_license_file(tmp, -1)
+    if not r.valid {
+        try { files.delete(tmp) } catch e4 { tmp = tmp }
+        return r.message
+    }
+    // 替换正式文件：先把旧文件改名为 .bak，rename 成功才算数；失败回滚旧文件（别让用户把好授权弄丢）
+    string bak = dest + ".bak"
+    bool hadOld = false
+    try { hadOld = files.exists(dest) } catch e5 { hadOld = false }
+    if hadOld {
+        try { dirs.rename(dest, bak) } catch e6 { return "无法替换旧授权文件，请先关闭程序后重试" }
+    }
+    bool moved = false
+    try {
+        dirs.rename(tmp, dest)
+        moved = true
+    } catch e7 {
+        moved = false
+    }
+    if not moved {
+        if hadOld {
+            try { dirs.rename(bak, dest) } catch e8 { dest = dest }
+        }
+        try { files.delete(tmp) } catch e9 { tmp = tmp }
+        return "授权文件写入失败，请重试"
+    }
+    if hadOld {
+        try { files.delete(bak) } catch e10 { bak = bak }
+    }
+    return ""
+}
+
+// 仅供界面/设置页展示：本机机器码（取不到为空串）
+export func contact_qq(): string { return CONTACT_QQ }

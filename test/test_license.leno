@@ -1,0 +1,82 @@
+// test_license.leno — 云联音乐宝盒专用一机一码纯逻辑回归（无 SDL3 / 无网络 / 无本机硬件读取）
+//
+// 跑（仓库根目录）：<发行包>\leno.exe test\test_license.leno
+//   （Linux/macOS：<发行包>/leno test/test_license.leno）
+//
+// 覆盖：license.dat 解析 / canonical_payload 逐字节 / RSA 验签（正例+篡改反例）/
+//        机器码三段匹配计数 / 北京时间格式化 / 到期与签发日判断 / 在线时间 Date 头解析。
+// RSA 正例签名：测试机上用专用私钥对固定 payload 签一次，把 signature 写进下方 TEST_SIG；
+//   若还没填，跳过正例只跑反例与解析类断言（不许拿假签名冒充通过 ✓）。
+import "../dl_license.leno" as lic
+
+func assert_eq(string name, bool cond) {
+    if not cond {
+        print("FAIL: " + name)
+        _exit(1)
+    }
+    print("ok: " + name)
+}
+
+// 测试 payload 与离线 openssl 签名（专用私钥，PKCS#1 v1.5 + SHA-256）逐字节对齐
+const TEST_PAYLOAD = "format=1\n"
+    + "license_id=8DD60A9C-41AE-48B4-A18A-996D26FE1242\n"
+    + "issued_at=2027-01-01\n"
+    + "expires_at=PERMANENT\n"
+    + "machine_guid_hash=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n"
+    + "bios_uuid_hash=BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB\n"
+    + "system_volume_hash=CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC\n"
+const TEST_SIG = "sKuLc6etA/vYLyCNtUWxq1M/kWWR4x8g5op1eEXLUFAZTM6upIWO5WueG2xCcLKIBTaNe/M6mCsbmGjs0zMpAU7w31p5mbZiv35Fkavh8pssLSJ8Xqs8nFCl9/6udPVMhMo6rs60qU5b1hNi4Oz5MJawR6tj+HitezF6AqBF2Y4zuQYhTlJNBdY4Me8Ew8QDoCIB9eq25o3tzi0+UJ1kCBG3nJkq20gdSaH38JQYXLHWhfRd7j6qObmZzdYHZJO0sTwgAn6jS8H1VvF/WGka2Uc/2yEh5mxY73d7tqZDOMSlghHU2WDRZuK4nYSJ52PqC6zD7ube62JCaza+E5QR9Q=="   // ← 填入离线签名 Base64 后正例断言才生效（见 /tmp/lictest 离线生成记录）
+
+main() {
+    print("=== 一机一码纯逻辑 ===")
+
+    // ---- canonical_payload 逐字节 ----
+    lic.LicInfo li = new lic.LicInfo()
+    li.licenseId = "8DD60A9C-41AE-48B4-A18A-996D26FE1242"
+    li.issuedAt = "2027-01-01"
+    li.expiresAt = "PERMANENT"
+    li.guidHash = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    li.biosHash = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+    li.volHash = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+    assert_eq("canonical_payload", lic.canonical_payload(li) == TEST_PAYLOAD)
+
+    // ---- RSA 验签：篡改 payload 必失败；正例签名（若已填）必通过 ----
+    assert_eq("rsa_verify_tampered", not lic.rsa_verify(TEST_PAYLOAD + "x", TEST_SIG))
+    if TEST_SIG != "" {
+        assert_eq("rsa_verify_ok", lic.rsa_verify(TEST_PAYLOAD, TEST_SIG))
+    } else {
+        print("skip: rsa_verify_ok（TEST_SIG 未填）")
+    }
+
+    // ---- 机器码匹配计数（≥2 段算同机）----
+    string code = "YL1-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+    assert_eq("match_3", lic.matching_count(code, code) == 3)
+    assert_eq("match_2", lic.matching_count(code, "YL1-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB-DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD") == 2)
+    assert_eq("match_1", lic.matching_count(code, "YL1-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA-DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD-DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD") == 1)
+    assert_eq("match_bad", lic.matching_count(code, "not-a-code") == 0)
+
+    // ---- 北京时间格式化（UTC+8 纯算术）：2027-01-01T00:00:00Z ⇒ 北京 08:00 ----
+    assert_eq("bj_date", lic.beijing_format(1798761600, "%Y-%m-%d") == "2027-01-01")
+    assert_eq("bj_min", lic.beijing_format(1798761600, "%Y-%m-%d %H:%M") == "2027-01-01 08:00")
+
+    // ---- 到期判断：日期型截止日全天有效，分钟型精确到分钟 ----
+    lic.LicInfo perm = new lic.LicInfo()
+    perm.expiresAt = "PERMANENT"
+    assert_eq("perm_never", not lic.is_expired(perm, "2999-01-01 00:00"))
+    lic.LicInfo dated = new lic.LicInfo()
+    dated.expiresAt = "2027-01-01"
+    assert_eq("date_last_day", not lic.is_expired(dated, "2027-01-01 23:59"))
+    assert_eq("date_over", lic.is_expired(dated, "2027-01-02 00:00"))
+    lic.LicInfo minuted = new lic.LicInfo()
+    minuted.expiresAt = "2027-01-01 08:00"
+    assert_eq("min_over", lic.is_expired(minuted, "2027-01-01 08:01"))
+    assert_eq("min_ok", not lic.is_expired(minuted, "2027-01-01 08:00"))
+
+    // ---- 签发日：现在早于 issued_at 判无效（防改系统时间绕过，配合在线时间用）----
+    lic.LicInfo issued = new lic.LicInfo()
+    issued.issuedAt = "2027-06-01"
+    assert_eq("before_issued", lic.is_before_issued(issued, "2027-01-01"))
+    assert_eq("after_issued", not lic.is_before_issued(issued, "2027-06-01"))
+
+    print("=== 全部通过 ===")
+}

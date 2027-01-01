@@ -70,6 +70,8 @@ import "./search_page.leno" as spg           // 搜索页（★ 2026-10-11 从�
 import "./dl_flow.leno" as dlf               // 下载编排 + 边下边播（★ 2026-10-11 从本文件拧出 ✓）
 import "./tray.leno" as tray                 // ★ 2026-12-26：系统托盘（平台差异封装在那边 ✓ 见其文件头）
 import "./dl_version.leno" as ver            // ★ 2026-12-28：版本号唯一来源 + 服务端更新检查 ✓
+import "./dl_license.leno" as lic            // 云联音乐宝盒专用一机一码（纯逻辑校验 ✓ 见其文件头）
+import "./dl_license_win.leno" as licwin     // 授权验证拦截浮层（机器码展示/复制/导入授权文件 ✓）
 
 use SDL3.(Event, Renderer, Window, TitleBar, Label, Button, CheckBox, Table, ProgressBar, HBox, VBox, Edit, SpinBox, Separator, Scancode, ComboBox, ImageView, Theme)
 use dlw.DlWindow
@@ -204,6 +206,14 @@ struct MusicDlApp {
     bool dlFlashOn = false
     bool dlWasDownloading = false
 
+    // ===== 云联音乐宝盒专用一机一码 =====
+    //   licGateOpen = 启动拦截浮层已打开（打开期间冻结主界面 tick 的业务推进，见 onTick 头）
+    //   licTicks    = 守卫计数（onTick 120ms 一拍；限时授权约每 15 秒复核一次 ⇒ 125 拍）
+    //   licPerm     = 当前授权是永久授权（永久不建守卫，同阿里参考口径 ✓）
+    bool licGateOpen = false
+    int licTicks = 0
+    bool licPerm = false
+
     // ==================== 界面上"可记忆项"的落盘（2026-10-08 ✓ / 2026-10-11 扩面 ✓）====================
     //   ★ 记什么（全部在这里现取一遍界面状态 ✓）：每源条数 / 音源勾选 / 「同时下载歌词」勾选
     //     + **音量 / 循环档 / 输出目录 / 格式过滤 / 窗口尺寸** ✓（★ 2026-12-18：榜单页三项已随退役去掉）
@@ -259,10 +269,24 @@ struct MusicDlApp {
     // ==================== 主循环定时器（120ms 一拍） ====================
     // 搜索进度、下载进度、忙指示都在这里推进 —— 唯一一处"UI 线程排空 channel"的地方
     func onTick() {
+        // ★ 一机一码拦截期间冻结业务推进（搜索/下载/播放都不动；浮层关闭=退出程序，见 licenseGate）✓
+        if licGateOpen { return }
         // ★ 边下边播（2026-09 起）：播放器要歌 ⇒ 起**单任务**下载 + 排空回信通道（编排搬去 dl_flow.leno ✓）
         if flow is DlFlow => f { f.tick_playback() }
         if impWin is ImportWindow => iw0 { iw0.tick() }
         if libWin is LibraryWindow => lw0 { lw0.poll() }
+        // ★ 一机一码到期守卫：限时授权约每 15 秒复核一次（120ms×125 拍）；永久授权 licPerm=true 跳过 ✓
+        if not licPerm {
+            licTicks = licTicks + 1
+            if licTicks >= 125 {
+                licTicks = 0
+                lic.LicResult gr = lic.verify_current(-1)
+                if not gr.valid {
+                    licenseGate(gr)
+                    return
+                }
+            }
+        }
         // ★ 2026-12-26：系统托盘意图（菜单回调只置标志 ⇒ 这里在主循环消费 ✓ 见 tray.leno）
         if trayOk {
             tray.poll()
@@ -1164,6 +1188,33 @@ struct MusicDlApp {
         SDL3.requestExit()
     }
 
+    // ★ 一机一码拦截：打开授权验证浮层并冻结业务（licGateOpen，onTick 头直接返回）；
+    //   浮层关掉（✕/遮罩/「关闭」）且未导入成功 ⇒ 真退出（定时器轮询 licwin.is_license_open ✓）。
+    //   导入成功回调把 licGateOpen 置回 false 并刷新守卫口径（永久/限时）✓
+    func licenseGate(lic.LicResult r) {
+        licGateOpen = true
+        string code = r.machineCode
+        if code == "" { code = lic.current_machine_code() }
+        licwin.show_license_overlay(win, r.status, r.message, code, func() {
+            licGateOpen = false
+            lic.LicResult again = lic.verify_current(-1)
+            if again.valid {
+                licPerm = lic.is_permanent(again.lic)
+                licTicks = 0
+                stateLbl.set_text("授权已更新，继续使用云联音乐宝盒")
+            }
+            SDL3.markFrameRedraw()
+        })
+        win.addTimer(120, func() {
+            if licGateOpen and not licwin.is_license_open() {
+                licGateOpen = false
+                shutdownAudio()
+                tray.destroy()
+                SDL3.requestExit()
+            }
+        })
+    }
+
     func handleEvent(Event ev): bool {
         // ★ 2026-10-11：窗口大小跟着记住（窗口是 Resizable 的 ⇒ 下次开机还是这个大小 ✓）
         //   ⚠ 只记**尺寸**：SDL3 模块有 getSize/setSize，但**没有"取窗口位置"的接口** ✗ ⇒ 位置不记
@@ -1316,6 +1367,17 @@ struct MusicDlApp {
         win.addTimer(33, func() {
             if pbar is PlayerBar => b { b.animate() }
         })
+
+        // ★ 云联音乐宝盒专用一机一码：启动校验（建窗/托盘/定时器之后、业务可用之前）
+        //   校验顺序全在 dl_license.verify_current（文件→验签→≥2段匹配→在线北京时间→未到期）✓
+        //   失败 ⇒ 打开拦截浮层并冻结 onTick；浮层「关闭」⇒ 真退出（见 licenseGate）；
+        //   浮层内导入授权成功 ⇒ 回调放行（licGateOpen=false）继续正常使用 ✓
+        lic.LicResult lic0 = lic.verify_current(-1)
+        if lic0.valid {
+            licPerm = lic.is_permanent(lic0.lic)
+        } eif _env("YUNMUSIC_SKIP_LICENSE") == null {
+            licenseGate(lic0)
+        }
 
         // ---- 自检钩子（见文件头那段 ✓）：截图/自动退出必须放**叠加层** ----
         //   叠加层在所有控件/弹层之后、present 之前 ⇒ 此刻帧才完整 ✓

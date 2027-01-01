@@ -22,6 +22,8 @@ import "./dl_settings.leno" as cfg
 import "./dl_history.leno" as hist      // ★ 2026-12-02：批量改名走历史记录（见 rename_files）
 import "./dl_engine.leno" as eng       // 文件名顺序 / 历史 label → 基名
 import "./name_template.leno" as ntpl
+import "./dl_license.leno" as lic          // 一机一码：状态/机器码展示 + 打开授权管理
+import "./dl_license_win.leno" as licwin   // 授权管理浮层（导入 license.dat）
 use SDL3.(Window, OverlayDialog, Label, Button, SpinBox, CheckBox, Edit, HBox, VBox, ComboBox, ScrollView, Theme)
 use cfg.DlSettings
 
@@ -354,9 +356,52 @@ func build_body(Window parent, string defaultCache, OverlayDialog ov, func(DlSet
     svImp.set_content(rootImp)
     pageImp.add(svImp, {grow: 1, shrink: 1, align: 3})
 
+    // ==================== 页 5：授权（一机一码）====================
+    var pageLic = SDL3.createVBox({pad_x: 0, pad_y: 8, spacing: 0})
+    ScrollView svLic = SDL3.createScrollView({w: dw - 32, h: 292, border: false, bar_w: 8.0,
+                                              fit_w: true, fit_h: true, bg_color: #00000000})
+    var rootLic = SDL3.createVBox({x: 0, y: 0, w: dw - 52, h: 1, pad_x: 4, pad_y: 0, spacing: 8})
+    lic.LicResult licNow = lic.verify_current(-1)
+    string licState = licNow.message
+    if licNow.valid {
+        string expTxt = licNow.lic.expiresAt
+        if lic.is_permanent(licNow.lic) { expTxt = "永久" }
+        licState = "授权有效（编号 " + licNow.lic.licenseId + "；期限 " + expTxt + "）"
+    }
+    rootLic.add(SDL3.createLabel({text: "云联音乐宝盒一机一码授权", font_size: 13}), {grow: 0, shrink: 0, align: 0})
+    Label licStateLbl = SDL3.createLabel({text: licState, font_size: 12, wrap: true, wrap_w: wrapW})
+    rootLic.add(licStateLbl, {grow: 0, shrink: 0, align: 0})
+    string myCode = licNow.machineCode
+    if myCode == "" { myCode = lic.current_machine_code() }
+    if myCode == "" { myCode = "（无法读取本机机器码，请以管理员身份重新启动程序）" }
+    rootLic.add(SDL3.createLabel({text: "本机机器码", font_size: 12}), {grow: 0, shrink: 0, align: 0})
+    Edit codeEdit = SDL3.createEdit({text: myCode, w: dw - 72, h: 28, font_size: 11, readonly: true})
+    rootLic.add(codeEdit, {grow: 0, shrink: 0, align: 0})
+    rootLic.add(SDL3.createLabel({text: "授权文件：license.dat（与 settings.json 同目录）。把机器码发给云联软件科技（QQ:" + lic.contact_qq() + "）获取授权后，在此导入。", font_size: 11, wrap: true, wrap_w: wrapW}),
+                {grow: 0, shrink: 0, align: 0})
+    var rowLicBtns = SDL3.createHBox({h: 34, pad_x: 0, pad_y: 0, spacing: 10})
+    Button copyCodeBtn = SDL3.createButton({w: 120, h: 30, text: "复制机器码", type: "dark", font_size: 12})
+    Button openLicBtn = SDL3.createButton({w: 150, h: 30, text: "打开授权管理…", type: "primary", font_size: 12})
+    rowLicBtns.add(copyCodeBtn, {grow: 0, shrink: 0, basis: 120, align: 3})
+    rowLicBtns.add(openLicBtn, {grow: 0, shrink: 0, basis: 150, align: 3})
+    rootLic.add(rowLicBtns, {grow: 0, shrink: 0, align: 3})
+    svLic.set_content(rootLic)
+    pageLic.add(svLic, {grow: 1, shrink: 1, align: 3})
+    copyCodeBtn.on_click(func() {
+        SDL3.setClipboardText(codeEdit.get_text().trim())
+        licStateLbl.set_text("机器码已复制，请粘贴发给云联软件科技（QQ:" + lic.contact_qq() + "）。")
+        SDL3.markFrameRedraw()
+    })
+    openLicBtn.on_click(func() {
+        licwin.show_license_manage(parent, func() {
+            licStateLbl.set_text("授权已更新，重新打开设置页可查看最新状态。")
+            SDL3.markFrameRedraw()
+        })
+    })
+
     // 页签底色跟随当前主题（浅色保留原 #F5F6F8，深色用主题 bg ✓）
     Theme uiTh = SDL3.getTheme()
-    var tabs = SDL3.createTabControl({x: 0, y: 0, w: dw - 32, h: 340, tabs: ["下载", "界面", "缓存", "目录", "导入"], active: 0,
+    var tabs = SDL3.createTabControl({x: 0, y: 0, w: dw - 32, h: 340, tabs: ["下载", "界面", "缓存", "目录", "导入", "授权"], active: 0,
                                       show_header: true, border: false,
                                       bg_color: (if uiTh.name == "dark" then uiTh.bg else #F5F6F8FF)})
     tabs.setPageLayout(0, pageDl)
@@ -364,6 +409,7 @@ func build_body(Window parent, string defaultCache, OverlayDialog ov, func(DlSet
     tabs.setPageLayout(2, pageCache)
     tabs.setPageLayout(3, pageDir)
     tabs.setPageLayout(4, pageImp)
+    tabs.setPageLayout(5, pageLic)
 
     // ---- 目录 / 文件名模板：预设下拉 → 填模板；实时预览 ✓ ----
     func updPreview() {

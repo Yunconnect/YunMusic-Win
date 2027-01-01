@@ -1,0 +1,128 @@
+// dl_license_win.leno — 云联音乐宝盒一机一码拦截浮层（SDL3）
+//
+// 入口：主程序启动校验失败时打开（见 musicdl_gui 的 licenseGate）；
+//       设置页「授权」页签的「打开授权管理」也走这里的导入窗。
+// 内容对齐阿里参考 LicenseUi：标题「云联音乐宝盒 - 授权验证」、本机机器码只读框、
+//   「复制机器码 / 导入授权文件 / 关闭」按钮、联系 QQ:28272213。
+// 导入逻辑全在 dl_license.import_license（先临时文件全量校验，通过才替换正式 license.dat）。
+import "SDL3" as SDL3
+import strings
+import dirs
+import files
+import "sdl_filedialog" as fdlg
+import "./dl_license.leno" as lic
+use SDL3.(Window, OverlayDialog, VBox, Label, Button, Edit)
+
+// 拦截窗（单例浮层；body 每次打开重建，文案用最新校验结果）
+OverlayDialog? gDlg = null
+bool gOpen = false
+// 导入成功后由主程序接管放行（回调置位）
+func() gOnImported = null
+
+func ensure_overlay(Window parent): OverlayDialog {
+    if gDlg is OverlayDialog => d { return d }
+    OverlayDialog d = SDL3.createOverlayDialog({w: 680, h: 430, title: "云联音乐宝盒 - 授权验证", title_size: 14, scrim: 70})
+    d.on_close(func() { gOpen = false })
+    parent.addOverlayDialog(d)
+    gDlg = d
+    return d
+}
+
+// 打开授权验证浮层。onImported：导入成功且复核通过时回调（主程序据此放行继续启动）
+export func show_license_overlay(Window parent, string status, string message, string machineCode, func():void onImported) {
+    if gOpen { return }
+    gOpen = true
+    gOnImported = onImported
+    OverlayDialog ov = ensure_overlay(parent)
+    ov.set_body(build_body(parent, ov, status, message, machineCode))
+    ov.show()
+    SDL3.markFrameRedraw()
+}
+
+// 主程序轮询用：浮层是否仍打开（关掉=用户点了关闭/✕，主程序据此退出）
+export func is_license_open(): bool { return gOpen }
+
+// 授权管理浮层（设置页进入：显示当前状态 + 机器码 + 导入）
+export func show_license_manage(Window parent, func():void onImported) {
+    lic.LicResult r = lic.verify_current(-1)
+    string code = r.machineCode
+    if code == "" { code = lic.current_machine_code() }
+    show_license_overlay(parent, r.status, r.message, code, onImported)
+}
+
+func heading_for(string status): string {
+    if status == "MISSING" { return "未检测到授权文件" }
+    if status == "EXPIRED" { return "授权已到期" }
+    if status == "TIME_UNAVAILABLE" { return "无法获取在线北京时间" }
+    if status == "VALID" { return "授权有效" }
+    return "授权验证未通过"
+}
+
+func build_body(Window parent, OverlayDialog ov, string status, string message, string machineCode): VBox {
+    int dw = 680
+    int dh = 390
+    var body = SDL3.createVBox({x: 0, y: 0, w: dw - 4, h: dh, pad_x: 20, pad_y: 12, spacing: 10})
+    var root = SDL3.createVBox({x: 0, y: 0, w: dw - 44, h: 1, pad_x: 4, pad_y: 0, spacing: 8})
+
+    root.add(SDL3.createLabel({text: heading_for(status), font_size: 16}), {grow: 0, shrink: 0, align: 0})
+    // 校验说明（多行拆成多个 Label，避免单行截断看不全）
+    Array[string] lines = message.split("\n")
+    int li = 0
+    while li < lines.len() {
+        if lines[li].trim() != "" {
+            root.add(SDL3.createLabel({text: lines[li].trim(), font_size: 13}), {grow: 0, shrink: 0, align: 0})
+        }
+        li = li + 1
+    }
+    if status == "MISSING" {
+        root.add(SDL3.createLabel({text: "请联系云联软件科技 QQ:" + lic.contact_qq() + " 获取授权文件。", font_size: 13}), {grow: 0, shrink: 0, align: 0})
+    }
+
+    root.add(SDL3.createLabel({text: "本机机器码", font_size: 13}), {grow: 0, shrink: 0, align: 0})
+    string codeText = machineCode
+    if codeText == "" { codeText = lic.current_machine_code() }
+    if codeText == "" { codeText = "（无法读取本机机器码，请以管理员身份重新启动程序）" }
+    Edit codeEdit = SDL3.createEdit({text: codeText, w: dw - 60, h: 30, font_size: 12, readonly: true})
+    root.add(codeEdit, {grow: 0, shrink: 0, align: 0})
+    root.add(SDL3.createLabel({text: "复制上方机器码发给云联软件科技（QQ:" + lic.contact_qq() + "）获取本机授权文件。", font_size: 12}), {grow: 0, shrink: 0, align: 0})
+
+    Label note = SDL3.createLabel({text: "", font_size: 12})
+    root.add(note, {grow: 0, shrink: 0, align: 0})
+
+    var copyBtn = SDL3.createButton({w: 120, h: 32, text: "复制机器码", type: "dark", font_size: 13})
+    var importBtn = SDL3.createButton({w: 140, h: 32, text: "导入授权文件", type: "primary", font_size: 13})
+    var closeBtn = SDL3.createButton({w: 90, h: 32, text: "关闭", type: "dark", font_size: 13})
+    var btnRow = SDL3.dialogButtonRow([copyBtn, importBtn, closeBtn], 10)
+
+    copyBtn.on_click(func() {
+        string c = codeEdit.get_text().trim()
+        SDL3.setClipboardText(c)
+        note.set_text("机器码已复制，请粘贴发给云联软件科技（QQ:" + lic.contact_qq() + "）。")
+        SDL3.markFrameRedraw()
+    })
+    importBtn.on_click(func() {
+        fdlg.showOpenFileDialog(parent, func(Array[string] paths, int filter) {
+            if paths == null or paths.len() == 0 { return }
+            string err = lic.import_license(paths[0])
+            if err == "" {
+                note.set_text("授权导入成功，正在复核…")
+                SDL3.markFrameRedraw()
+                func() cb = gOnImported
+                gOpen = false
+                ov.hide()
+                if cb != null { cb() }
+            } else {
+                note.set_text("导入失败：" + err)
+                SDL3.markFrameRedraw()
+            }
+        }, {filters: [
+            {name: "授权文件", pattern: "*.dat"},
+            {name: "全部文件", pattern: "*.*"}
+        ]})
+    })
+    closeBtn.on_click(func() { ov.close() })
+
+    body.add(root, {grow: 1, shrink: 1, align: 3})
+    body.add(btnRow, {grow: 0, shrink: 0, align: 3})
+    return body
+}

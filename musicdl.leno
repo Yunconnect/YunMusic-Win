@@ -17,6 +17,7 @@ import "kuwo_core.leno" as kuwo
 import "kuwo_lyric.leno" as lyric
 import "CLI" as cli          // 2026-10-17：手写参数解析换成 LenoCLI
 import "./dl_version.leno" as ver   // ★ 2026-12-28：版本号唯一事实来源（与 GUI/关于同源 ✓）
+import "./dl_license.leno" as lic   // 云联音乐宝盒专用一机一码（与 GUI 同口径拦截，见 dl_license.leno ✓）
 
 use net.(HttpClient)
 use kuwo.(SongInfo)
@@ -122,6 +123,19 @@ func downloadtop(HttpClient client, Array[SongInfo] songs, int top, string outdi
 // ==================== main ====================
 main() {
     net.globalInit()
+
+    // ---- 一机一码启动拦截（与 GUI 同口径：无有效授权直接停机，不解析参数、不搜索、不下载）----
+    //   --help 也不放行：先过授权，过了再走帮助。打印含机器码与联系 QQ 的说明后退出 ✓
+    lic.LicResult licR = lic.verify_current(-1)
+    if not licR.valid {
+        print("云联音乐宝盒（YunMusic）授权验证未通过，程序停止运行。")
+        print(licR.message)
+        string cc = licR.machineCode
+        if cc == "" { cc = lic.current_machine_code() }
+        if cc != "" { print("本机机器码：" + cc) }
+        print("联系 QQ:" + lic.contact_qq())
+        _exit(1)
+    }
 
     // ---- 参数解析：LenoCLI（原来是一大段手写 while+if+takevalue）----
     var spec = cli.spec("musicdl", "酷我音乐搜索 + 下载（音频 + 歌词）",
