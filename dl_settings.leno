@@ -235,7 +235,13 @@ export func load(): DlSettings {
         if m.has("workers") {
             s.workers = clamp_workers(jsons.get_int(m, "workers", s.workers))
         }
-        if m.has("lyric") {
+        // ★ 云联音乐宝盒修复：老配置里存着旧默认 lyric=true，仅改结构体默认值会被
+        //   这份存盘值覆盖回"勾选"（用户实测没生效 ✗）。cfgver<2 的老配置一律纠正为
+        //   默认不勾选并落盘新标记，之后用户在界面勾/不勾都以存盘为准，不再强制。
+        int cfgver = jsons.get_int(m, "cfgver", 1)
+        if cfgver < 2 {
+            s.lyric = false
+        } else if m.has("lyric") {
             s.lyric = jsons.get_bool(m, "lyric", s.lyric)
         }
         if m.has("limit") {
@@ -322,7 +328,7 @@ export func save(DlSettings s): bool {
     //     （当时"丢"的真因是本文件写过的 `if s.sourcesSet` 守卫为假，测试又没给标志赋值 ✓）
     //   ⚠ `sourcesSet` 一起落盘 ⇒ 读写对称："存过没"不会因为文件里多/少一个键而变味 ✓
     try {
-        jsons.write_file(store_path(), {version: 1, workers: w, lyric: s.lyric, limit: l,
+        jsons.write_file(store_path(), {version: 1, cfgver: 2, workers: w, lyric: s.lyric, limit: l,
                                         sources: s.sources, sourcesSet: s.sourcesSet,
                                         // ★ 2026-10-11：音量 / 循环 / 输出目录 / 格式过滤 / 窗口尺寸
                                         //   （★ 2026-12-18：bangSrc / bangId / bangOnly 随榜单页退役去掉 ✓）

@@ -69,7 +69,7 @@ gh workflow run build-windows.yml --repo Yunconnect/YunMusic-Win --ref YunMusic-
 
 文件 `dl_about_win.leno`：
 
-- 关于浮层标题：`title: "关于 Leno 音乐下载器"` → `关于云联音乐宝盒`
+- 关于浮层标题：`title: "关于"`（只有两字，见 3.5，不要写全称）
 - 关于页头部大标题：`text: "Leno 音乐下载器"` → `云联音乐宝盒`
 
 文件 `musicdl.leno`（CLI）：`musicdl (Leno) v` → `musicdl (YunMusic) v`（两处打印），
@@ -100,22 +100,45 @@ grep -rn "Leno 音乐下载器" --include="*.leno" . | grep -v "^./macos/"
 
 同步测试：`test/test_settings.leno` 中黑夜模式一段的初始断言
 `assert_eq(dk0.dark, false)` → `assert_eq(dk0.dark, true)`，注释同步改口径。
-注意：该测试后半段“存 true 再存 false”的回读断言不要动。
+注意：该测试后半段“默认对象存盘后回读”的断言应为 `dark == true`（存盘值就是默认值 true）；`test_settings.leno` 里另有 `lyric` 的存盘回读断言一并核对（见 3.4）。
 
-### 3.4 “同时下载歌词”默认不勾选
+### 3.4 “同时下载歌词”默认不勾选（⚠️ 有坑：只改默认值不生效）
 
 文件 `dl_settings.leno`：`bool lyric = false`
 （原版为 `true`，注释“启动时默认勾上”）。勾选框创建处
 `musicdl_gui.leno` 的 `lyricBox = SDL3.createCheckBox({..., checked: cfg.lyric, ...})`
 读的就是这个默认值，不用另改。
 
-### 3.5 关于页只显示出品信息
+⚠️ **血泪教训（v0.2.15.1 已实测踩过）**：只改结构体默认值 `lyric = false` **不够**。
+老用户（以及任何装过上游版的用户）配置目录 `%APPDATA%\LenoMusicDl\settings.json`
+里已存着上游默认写下的 `lyric: true`，`load()` 读盘时会把默认值覆盖回 `true`，
+看起来就像“没改”。必须同时做**一次性迁移**（已在 v0.2.15.1 修复提交里实现，
+新版本从上游拷代码时要把这段迁移一起搬过来，不要只抄 `lyric = false` 一行）：
 
-文件 `dl_about_win.leno`：常量 `ABOUT_TEXT = "云联软件科技出品@2027"`，
-正文只放这一行 Label（保留头部图标+软件名+版本号行和底部“关闭”按钮即可）。
-原版的致谢 / 免责声明 / LenoLang 发行信息各段已在 v0.2.15.1 一次性删掉，
-新版本沿用精简后的文件即可，不要从上游重新拷回那三段。若上游关于页结构大改，
-仍以“点开只看到 `云联软件科技出品@2027`”为验收标准。
+- `load()` 里：`int cfgver = jsons.get_int(m, "cfgver", 1)`；
+  `cfgver < 2`（老配置）→ 强制 `s.lyric = false`；`cfgver >= 2` → 才按存盘的
+  `lyric` 回读（这样用户之后自己勾上、存盘后不会再被强制改回去）。
+- `save()` 的写盘字典里加 `cfgver: 2`（与 `version: 1` 并列，`version` 是老的格式版本别动）。
+- 同步测试 `test/test_settings.leno`：默认对象 `lyric == false`、存盘回读仍 `false`、
+  手动置 `true` 存盘后回读 `true` 三条断言。
+
+验收方法：用一份含 `"lyric": true` 且无 `cfgver` 的旧 `settings.json` 启动，
+“同时下载歌词”应为不勾选；之后手动勾上、保存、重开，应仍为勾选（迁移只跑一次）。
+
+### 3.5 关于页：标题只有「关于」两字、正文只有出品行、窗口要小
+
+文件 `dl_about_win.leno`（整文件已在 v0.2.15.1 修复提交里重写，新版本直接沿用该文件，不要从上游拷回）：
+
+- 弹窗标题：`title: "关于"` —— **只有「关于」两个字**，不要写“关于云联音乐宝盒”全称。
+- 正文：只有一个 Label，内容常量 `ABOUT_TEXT = "云联软件科技出品@2027"`。
+  **不显示版本号、不显示致谢、不显示免责声明**，头部图标+软件名+版本行也不要了。
+- 窗口尺寸：`w: 340, h: 180`（按一行文字收小；`build_body` 的 `dw/dh` 同步 340/180）。
+  ⚠️ 原版是 700×560，精简正文后若不改尺寸会出现截图那样大面积留白（用户已投诉过），
+  改尺寸时弹窗创建处和 `build_body` 两处要一起改。
+- 底部保留“关闭”按钮一行即可，不需要 ScrollView（正文只有一行滚不动）。
+
+验收标准：点开关于，标题栏只有「关于」，正文只有 `云联软件科技出品@2027` 一行，
+窗口明显小于主窗口、没有大片空白。
 
 ### 3.6 版本检查指向新仓库（避免误报上游新版本）
 

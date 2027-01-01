@@ -179,7 +179,19 @@ main() {
     assert_eq(cfg.load().dark, true)
     DlSettings dk2 = new DlSettings()
     assert_eq(cfg.save(dk2), true)
-    assert_eq(cfg.load().dark, false)
+    assert_eq(cfg.load().dark, true)     // 默认开存盘后回读仍为开（云联音乐宝盒默认开 ✓）
+
+    // ---- 同时下载歌词默认不勾选 + 老配置迁移（云联音乐宝盒修复）----
+    //   save() 已写 cfgver=2 ⇒ 回读以存盘为准：默认对象存盘后 lyric 仍为 false；
+    //   再手动勾上存盘 ⇒ 回读为 true（用户主动勾选不被迁移逻辑吞掉 ✓）
+    DlSettings ly0 = new DlSettings()
+    assert_eq(ly0.lyric, false)
+    assert_eq(cfg.save(ly0), true)
+    assert_eq(cfg.load().lyric, false)
+    DlSettings ly1 = new DlSettings()
+    ly1.lyric = true
+    assert_eq(cfg.save(ly1), true)
+    assert_eq(cfg.load().lyric, true)
 
     // 还原用户原来的设置（字段级 ✓；因为不补写 sources 键，默认行为也不会被改掉 ✓）
     cfg.save(keep)

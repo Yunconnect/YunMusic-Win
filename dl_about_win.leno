@@ -1,32 +1,14 @@
 // dl_about_win.leno — 「关于」浮层（SDL3）
 //
 // 入口：标题栏右侧那个 ⓘ（`images/about.png` ✓ 见 musicdl_gui 的 `actions`）→ `show_about_overlay(win)` ✓
-// 云联音乐宝盒：关于只显示出品信息（见 ABOUT_TEXT）。
+// 云联音乐宝盒口径：弹窗标题只有「关于」两个字；正文只有一行「云联软件科技出品@2027」，
+//   不显示版本号 / 致谢 / 免责声明；窗口尺寸按内容收小（原 700×560 精简后正文只剩一行会大面积留白 ✗）。
 import "SDL3" as SDL3
 import dirs
-import "./dl_version.leno" as ver  // ★ 版本号唯一事实来源（CLI/标题栏/关于同源 ✓）
-use SDL3.(Window, OverlayDialog, VBox, ScrollView, Theme, Color)
-
-const APP_VERSION = ver.APP_VERSION
+use SDL3.(Window, OverlayDialog, VBox)
 
 // 关于页唯一文案（云联音乐宝盒口径）
 const ABOUT_TEXT = "云联软件科技出品@2027"
-
-// 数组 → 多行文本（Label 认 `\n` ✓ 见 sdl_label 的 wrap/多行那条路 ✓）
-func joinlines(Array[string] ls): string {
-    string s = ""
-    for ls.len() to i {
-        if i > 0 { s = s + "\n" }
-        s = s + ls[i]
-    }
-    return s
-}
-
-// 应用图标（标题栏那个同款 ✓）：同样走 `res_dir()` —— 打包后资源在缓存目录，
-//   用 `script_dir()` 会取不到（见 musicdl_gui 那三条 ⚠ 的同一条理由 ✓）
-func appicon(): string {
-    return dirs.join(dirs.join(dirs.res_dir(), "images"), "index.png")
-}
 
 // 单例浮层（文案是常量 ⇒ body 只建一次）
 OverlayDialog? gDlg = null
@@ -34,7 +16,8 @@ bool gOpen = false
 
 func ensure_overlay(Window parent): OverlayDialog {
     if gDlg is OverlayDialog => d { return d }
-    OverlayDialog d = SDL3.createOverlayDialog({w: 700, h: 560, title: "关于云联音乐宝盒", title_size: 14, scrim: 60})
+    // 尺寸按一行文字收小：宽 340、高 180（正文一行 + 底部关闭按钮）；标题只有「关于」两字
+    OverlayDialog d = SDL3.createOverlayDialog({w: 340, h: 180, title: "关于", title_size: 14, scrim: 60})
     d.on_close(func() { gOpen = false })
     parent.addOverlayDialog(d)
     gDlg = d
@@ -52,40 +35,19 @@ export func show_about_overlay(Window parent) {
 }
 
 func build_body(OverlayDialog ov): VBox {
-    Theme bth = SDL3.getTheme()
-    Color cDim = bth.txtDim
-    Color cLine = bth.sep
-    int dw = 700
-    int dh = 520
+    int dw = 340
+    int dh = 180
     var body = SDL3.createVBox({x: 0, y: 0, w: dw - 4, h: dh, pad_x: 18, pad_y: 10, spacing: 8})
-    ScrollView sv = SDL3.createScrollView({w: dw - 36, h: dh - 60, border: false, bar_w: 8.0,
-                                           bg_color: #00000000})
-    var root = SDL3.createVBox({x: 0, y: 0, w: dw - 52, h: 1, pad_x: 4, pad_y: 0, spacing: 8})
+    var root = SDL3.createVBox({x: 0, y: 0, w: dw - 36, h: 1, pad_x: 4, pad_y: 0, spacing: 8})
 
-    float innerW = _float(dw - 56)       // 正文折行宽度（滚动条 8 + 两侧 pad ✓）
-
-    // ---- ① 头部：图标 + 名称 + 版本（图标与两行文字**同一行**、交叉轴居中 ✓）----
-    var head = SDL3.createHBox({h: 46, pad_x: 0, pad_y: 0, spacing: 12})
-    head.add(SDL3.createImageView({w: 44, h: 44, image_path: appicon()}),
-             {grow: 0, shrink: 0, basis: 44, align: 1})
-    var htext = SDL3.createVBox({pad_x: 0, pad_y: 0, spacing: 2})
-    htext.add(SDL3.createLabel({text: "云联音乐宝盒", font_size: 18}), {grow: 0, shrink: 0, align: 0})
-    htext.add(SDL3.createLabel({text: "v" + APP_VERSION, font_size: 11, text_color: cDim, wrap: true, wrap_w: innerW - 56.0}),
-              {grow: 0, shrink: 0, align: 0})
-    head.add(htext, {grow: 1, shrink: 1, align: 1})
-    root.add(head, {grow: 0, shrink: 0, align: 3})
-
-    // ---- ② 出品信息（关于只显示这一行 ✓）----
-    root.add(SDL3.createSeparator({w: 100, color: cLine}), {grow: 0, shrink: 0, align: 3})
+    // 正文只有一行出品信息（不再放版本号 / 致谢 / 免责声明 ✓）
     root.add(SDL3.createLabel({text: ABOUT_TEXT, font_size: 14}),
              {grow: 0, shrink: 0, align: 0})
 
-    // ---- ③ 按钮行：固定在最下面（正文滚动，按钮不动 ✓）----
     var closeBtn = SDL3.createButton({w: 100, h: 32, text: "关闭", type: "primary", font_size: 13})
     var btnRow = SDL3.dialogButtonRow([closeBtn], 10)
     closeBtn.on_click(func() { ov.close() })
-    sv.set_content(root)
-    body.add(sv, {grow: 1, shrink: 1, align: 3})
+    body.add(root, {grow: 1, shrink: 1, align: 3})
     body.add(btnRow, {grow: 0, shrink: 0, align: 3})
     return body
 }
