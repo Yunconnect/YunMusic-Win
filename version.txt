@@ -1,5 +1,0 @@
-{
-  "version": "0.2.15.1",
-  "url": "https://github.com/Yunconnect/YunMusic-Win/releases",
-  "note": "修复 v0.2.15 Windows 启动黑屏、CPU 单核 100% 空转：按 SDL 官方 VisualC/MSBuild 发布配置重编 SDL3 3.4.20（保留输入法修复）"
-}

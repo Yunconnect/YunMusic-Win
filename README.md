@@ -24,7 +24,7 @@
 ### 1. 基线版本口径
 
 - 以原仓库**最新正式版 tag** 为基线（例：`v0.2.15.1`），不是 `main` HEAD 的未发布提交。
-  - 原因：`main` 上可能已有新提交但 `version.txt` / `dl_version.leno` 的 `APP_VERSION` 还没升版，
+  - 原因：`main` 上可能已有新提交但 `dl_version.leno` 的 `APP_VERSION` 还没升版，
     直接拿 HEAD 会出现“版本号对不上内容”的情况。用户说“最新版”默认指最新 tag；
     若用户明确说要 `main` 最新提交，再改用 `main`，并在提交说明里写清。
 - 工具链：LenoLang Windows 包，当前锁定 `v0.5.5`
@@ -142,19 +142,13 @@ grep -rn "Leno 音乐下载器" --include="*.leno" . | grep -v "^./macos/"
 验收标准：点开关于，标题栏只有「关于」，正文只有 `云联软件科技出品@2027` 一行，
 窗口明显小于主窗口、没有大片空白。
 
-#### 3.6 版本检查指向新仓库（避免误报上游新版本）
+#### 3.6 没有升级检测（不要加回来）
 
-文件 `dl_version.leno`：
-
-- `APP_VERSION` **不要改**，保持与上游 tag 一致的版本号字符串（如 `"0.2.15.1"`）。
-- `VERSION_URLS`：指向新仓库本版本分支的 `version.txt`：
-  `https://raw.githubusercontent.com/Yunconnect/YunMusic-Win/YunMusic-Win-v<版本号>/version.txt`
-  （升版时更新这里的版本号段；备用地址给同样的新仓库地址即可，原版的 gitee/GitHub 上游地址必须删掉，
-  否则会误报原仓库的新版本）。
-- `DOWNLOAD_URL` → `https://github.com/Yunconnect/YunMusic-Win/releases`
-
-文件 `version.txt`（仓库根目录）：`url` 字段 → `https://github.com/Yunconnect/YunMusic-Win/releases`。
-版本号和 `note` 保持上游原样。
+云联音乐宝盒已按用户要求**彻底去掉升级检测**：`dl_version.leno` 只保留
+`APP_VERSION` 常量供标题栏显示版本号；`musicdl_gui.leno` 里不要有
+`check_update_worker` 后台线程、`updateCh` 通道、标题栏“新版本”提示和
+“发现新版本”弹窗；根目录不要有 `version.txt` 服务端清单。
+上游每次发版若把检测代码带回来，新版本移植时一律删掉，不要改地址继续用。
 
 #### 3.7 README（本文件）
 
@@ -195,7 +189,7 @@ gh workflow run build-windows.yml --repo Yunconnect/YunMusic-Win --ref YunMusic-
   这是用户数据目录，改名会导致老用户设置与下载历史全部丢失。保持原样。
 - 运行时模块名与版本要求：`leno.toml` 的 `[requires]`（`LenoSDL3`、`LenoMusic`、`LenoWeb` 等
   是工具链模块包名，不是显示名），以及各文件 `import "SDL3"` 等导入，一律不动。
-- `APP_VERSION` / `version.txt` 的版本号：与上游 tag 保持一致，不要自己加后缀。
+- `APP_VERSION`：与上游 tag 保持一致，不要自己加后缀；升级检测相关代码/清单不要加回（见 3.6）。
 - `macos/` 目录：本项目只做 Windows 版，macOS 构建脚本/说明不用管、不用改名。
 
 ### 6. 提交与通知口径
