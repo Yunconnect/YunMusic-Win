@@ -15,7 +15,7 @@ export const APP_VERSION = "0.2.15.1"
 // 服务端版本清单地址（gitee 为主，GitHub 备用；任一能读到即可 ✓）
 export const Array[string] VERSION_URLS = [
     "https://raw.githubusercontent.com/Yunconnect/YunMusic-Win/YunMusic-Win-v0.2.15.1/version.txt",
-    "https://raw.githubusercontent.com/Yunconnect/YunMusic-Win/main/version.txt"
+    "https://raw.githubusercontent.com/Yunconnect/YunMusic-Win/YunMusic-Win-v0.2.15.1/version.txt"
 ]
 // 更新提示「前往下载」的跳转目标：用户口径 = 跳 GitHub / 官网，不用 gitee ✓
 export const DOWNLOAD_URL = "https://github.com/Yunconnect/YunMusic-Win/releases"
