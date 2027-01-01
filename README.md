@@ -104,18 +104,17 @@ grep -rn "Leno 音乐下载器" --include="*.leno" . | grep -v "^./macos/"
 `assert_eq(dk0.dark, false)` → `assert_eq(dk0.dark, true)`，注释同步改口径。
 注意：该测试后半段“默认对象存盘后回读”的断言应为 `dark == true`（存盘值就是默认值 true）；`test_settings.leno` 里另有 `lyric` 的存盘回读断言一并核对（见 3.4）。
 
-#### 3.4 “同时下载歌词”默认不勾选（⚠️ 有坑：只改默认值不生效）
+#### 3.4 “同时下载歌词”默认不勾选（注意：只改默认值不生效，必须做迁移）
 
 文件 `dl_settings.leno`：`bool lyric = false`
 （原版为 `true`，注释“启动时默认勾上”）。勾选框创建处
 `musicdl_gui.leno` 的 `lyricBox = SDL3.createCheckBox({..., checked: cfg.lyric, ...})`
 读的就是这个默认值，不用另改。
 
-⚠️ **血泪教训（v0.2.15.1 已实测踩过）**：只改结构体默认值 `lyric = false` **不够**。
-老用户（以及任何装过上游版的用户）配置目录 `%APPDATA%\LenoMusicDl\settings.json`
-里已存着上游默认写下的 `lyric: true`，`load()` 读盘时会把默认值覆盖回 `true`，
-看起来就像“没改”。必须同时做**一次性迁移**（已在 v0.2.15.1 修复提交里实现，
-新版本从上游拷代码时要把这段迁移一起搬过来，不要只抄 `lyric = false` 一行）：
+注意：只改结构体默认值 `lyric = false` 不够。装过上游版的用户其配置目录
+`%APPDATA%\LenoMusicDl\settings.json` 里已存有 `lyric: true`，`load()` 读盘时会
+把默认值覆盖回 `true`，表现为“默认不勾选没有生效”。因此必须同时做一次性迁移
+（新版本从上游拷代码时，把下面这段迁移一并搬过来，不要只抄 `lyric = false` 一行）：
 
 - `load()` 里：`int cfgver = jsons.get_int(m, "cfgver", 1)`；
   `cfgver < 2`（老配置）→ 强制 `s.lyric = false`；`cfgver >= 2` → 才按存盘的
@@ -135,7 +134,7 @@ grep -rn "Leno 音乐下载器" --include="*.leno" . | grep -v "^./macos/"
 - 正文：只有一个 Label，内容常量 `ABOUT_TEXT = "云联软件科技出品@2027"`。
   **不显示版本号、不显示致谢、不显示免责声明**，头部图标+软件名+版本行也不要了。
 - 窗口尺寸：`w: 340, h: 180`（按一行文字收小；`build_body` 的 `dw/dh` 同步 340/180）。
-  ⚠️ 原版是 700×560，精简正文后若不改尺寸会出现截图那样大面积留白（用户已投诉过），
+  注意：原版是 700×560，精简正文后若不改尺寸，窗口里只剩一行文字、其余大面积留白。
   改尺寸时弹窗创建处和 `build_body` 两处要一起改。
 - 底部保留“关闭”按钮一行即可，不需要 ScrollView（正文只有一行滚不动）。
 
@@ -169,7 +168,7 @@ grep -rn "Leno 音乐下载器" --include="*.leno" . | grep -v "^./macos/"
 打包命令 `leno.exe -p --onefile --pack-target=windows-x64 musicdl_gui.leno`、
 重命名产物、`actions/upload-artifact@v4` 上传。不要改成多平台构建。
 
-### 4. GitHub 默认分支的坑（曾经踩过，必看）
+### 4. GitHub 默认分支注意事项
 
 - GitHub 要求仓库先有默认分支，`workflow_dispatch` 也要求工作流文件存在于默认分支，
   否则报错 `workflow ... not found on the default branch`（HTTP 404）。
@@ -183,7 +182,7 @@ gh workflow run build-windows.yml --repo Yunconnect/YunMusic-Win --ref YunMusic-
 - 触发前用 `gh workflow list --repo Yunconnect/YunMusic-Win` 确认能看到
   `Build Windows (manual)`，看到才说明默认分支已就位；看不到就先修默认分支，不要反复硬触发。
 
-### 5. 千万不要改的东西（改了会出事）
+### 5. 以下内容不要改
 
 - 配置/历史目录名 `LenoMusicDl`（`dl_settings.leno`、`dl_history.leno` 里的 `app_dir()`）：
   这是用户数据目录，改名会导致老用户设置与下载历史全部丢失。保持原样。
