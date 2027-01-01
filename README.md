@@ -1,91 +1,4 @@
-# 云联音乐宝盒 YunMusic-Win — 音乐下载器
-
-多音源的音乐搜索、**边下边播**与下载工具。Windows / Linux 都是**单文件**，双击即用，不需要安装运行时。
-
-![LenoMusic 截图](docs/screenshot.png)
-
-## 功能
-
-- **多音源搜索**：酷我 / 网易云 / 酷狗 / QQ / 音乐库一起搜；可按歌名、歌手、专辑筛选
-- **下载**：Range 分片 + 断点续传 + 暂停 / 继续 / 取消 + 多首并行；可只下歌词
-- **播放**：内置播放条与歌词浮层（逐字 / 译文 / 纯文本都能放）；双击任意一行 = 从这一行起播，没下过的**边下边播**
-- **下载管理**：下载窗口分「任务 / 历史 / 已下载」三页，右键可定位文件、复制文件名、删除、整理歌词
-- **歌词**：双语 / 只要原文 / 只要译文；`.lrc` 不带逐字标签（跟唱用的逐字时间另存 `.lrcx`）
-- **文件名**：歌名 - 歌手 / 歌手 - 歌名 可切换，已下载文件支持批量改名
-- **导入歌单**：粘贴网易云 / QQ 音乐 / 酷狗公开歌单链接，或导入 CSV / M3U / M3U8 / TXT 清单；批量搜索 → 打分分档 → 手动确认 → 加入下载队列（窗口内可「下载模板…」）
-- **音乐库**：扫描目录 → 查重（移到 `.recycle`）/ 音质升级 / 按目录与文件名模板整理迁移（只处理下载历史里能匹配到的文件，并同步更新下载记录）
-- **目录与命名模板**：平铺 / 按歌手 / 按歌手+专辑 / 按平台 / 按歌单，文件名模板可选并实时预览
-- **界面**：字号三档（小 / 标准 / 大）；设置、关于、确认框都是窗口内浮层
-
-## 下载
-
-到 [Releases](../../releases) 下载：
-
-| 平台 | 文件 | 用法 |
-| --- | --- | --- |
-| Windows x64 | `YunMusic-Win-v0.2.15.1.exe` | 双击运行 |
-| Linux x64 | `YunMusic-Win-v0.2.15.1-linux-x64` | `chmod +x LenoMusic-linux-x64` 后运行 |
-| macOS（Intel / Apple Silicon） | 见社区原生客户端 | [skywong-55/LenoMusic-for-Mac](https://github.com/skywong-55/LenoMusic-for-Mac) |
-
-单文件内嵌图标、原生库和资源，首次运行解包到用户缓存目录。
-
-## 从源码运行
-
-Intel Mac（macOS 15 及以上）可双击 `macos/build.command` 构建 `LenoMusic.app`，详见 [macOS 构建说明](macos/README.md)。
-
-社区维护的原生 macOS 客户端（Intel + Apple Silicon，Release `v0.2.10-mac.1`）与源码、构建脚本见 [skywong-55/LenoMusic-for-Mac](https://github.com/skywong-55/LenoMusic-for-Mac)。
-
-需要 [LenoLang](https://github.com/cheng8214/LenoLang) 的运行时与 `leno_module/`（LenoSDL3、LenoWeb、LenoMusic 等）；Leno 官网 <https://s4.v100.vip:19416/>（下载页 <https://s4.v100.vip:19416/download.html>）。
-
-```bat
-:: GUI
-leno.exe musicdl_gui.leno
-
-:: CLI
-leno.exe musicdl.leno 周杰伦 晴天
-```
-
-CLI 其它用法：`-n 3` 下前三首、`-s` 只搜索、`-o D:\Music` 指定目录、`--lyric-only` 只下歌词、`--help` 看全部。
-
-## 打包
-
-```bat
-leno.exe -p --onefile musicdl_gui.leno
-```
-
-产物在 `dist/`：Windows 是一个 `.exe`，Linux 是单文件（另附桌面图标与入口）。
-
-### Linux 桌面集成
-
-Linux 上图标不内嵌在可执行文件里（ELF 没有"内嵌图标"的概念），桌面环境靠**窗口应用身份**（app_id / WM_CLASS）匹配 `.desktop` 文件来显示图标。本应用已把身份与文件名解耦：代码里 `SDL3.setAppId("LenoMusic")`（`musicdl_gui.leno` 的 `main()`），`resource.toml` 的 `[pack] app_id = "LenoMusic"` 让打包器产出同名的 `LenoMusic.desktop` + `LenoMusic.png`。
-
-打包后按提示安装（把 `dist/` 换成你的实际路径）：
-
-```bash
-cp dist/LenoMusic.png      ~/.local/share/icons/hicolor/48x48/apps/
-cp dist/LenoMusic.desktop  ~/.local/share/applications/
-update-desktop-database ~/.local/share/applications/ 2>/dev/null || true
-```
-
-之后从应用菜单/dock 启动即可看到图标；直接运行二进制（哪怕改了名）身份也来自代码，图标不会丢。验证：`WAYLAND_DEBUG=1 ./dist/LenoMusic` 后在日志里找 `xdg_toplevel.set_app_id("LenoMusic")`。
-
-> 注：`[pack] app_id` 与 `setAppId()` 两处必须写同一个值（打包器看不到应用代码，一致性由开发者保证）。
-
-## 支持作者
-
-如果 LenoMusic 帮到了你，欢迎在[爱发电](https://afdian.com/a/lenolang)上捐助，用于服务器开销与持续开发。
-
-## 说明
-
-- 本工具只负责按你的要求取直链并保存到本地；不提供内容分发，仓库里也不含音频。
-- 下载内容的版权归各平台与权利人所有，请仅用于个人学习、试听与已购内容的备份，并遵守平台服务条款。
-- 许可：[Apache-2.0](LICENSE)。代码源自 [LenoLang](https://github.com/cheng8214/LenoLang)（Apache-2.0），派生部分的版权声明继续保留。
-
-开发相关：`test/` 下是可直接运行的离线回归脚本；`--check` 可做静态语义检查。
-
----
-
-<!-- ===== 新版本升级指南：每次新版本前必读，改动清单同步维护在此 ===== -->
+# 云联音乐宝盒 YunMusic-Win
 
 ### 新版本升级指南（给 AI / 下一次直接照做）
 
@@ -243,10 +156,11 @@ grep -rn "Leno 音乐下载器" --include="*.leno" . | grep -v "^./macos/"
 文件 `version.txt`（仓库根目录）：`url` 字段 → `https://github.com/Yunconnect/YunMusic-Win/releases`。
 版本号和 `note` 保持上游原样。
 
-#### 3.7 README 显示名
+#### 3.7 README（本文件）
 
-文件 `README.md`：标题 `# 云联音乐宝盒 YunMusic-Win — 音乐下载器`；
-“下载”表里 Windows 行文件名改 `YunMusic-Win-v<版本号>.exe`（Linux 行同步改名，只为文档一致，不实际编译）。
+本仓库 README 只保留本升级指南，原软件说明已删除，不要从上游拷回。
+升版时只更新本节内的版本号示例与目标分支名（如 `YunMusic-Win-v<版本号>`），
+标题保持 `# 云联音乐宝盒 YunMusic-Win` 不变。
 
 #### 3.8 云编译工作流（只改版本号，其他别动）
 
