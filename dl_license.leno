@@ -151,39 +151,64 @@ func sys_exec_out(string cmd, int timeoutMs): string {
     return ""
 }
 
+// 诊断明细（进程内读取失败时记录具体错误码/原因，写进 [lic] 日志行；不参与机器码计算）
+string gLicDiagGuid = ""
+string gLicDiagVol = ""
+
 // MachineGuid：进程内直读注册表（普通用户可读，不用管理员、不用起子进程）
+// ★ 判成败看 errorCode（与 LenoSys 内部 sys_win.leno 的 sysInfo 同一写法）：
+//   打开失败时 handle 为空指针，再对空指针调用 regReadString 会直接异常；
+//   不能用 `handle == null` 判空（Ptr 与 null 的比较在本语言里不可靠）⇒ 先判 errorCode != 0 直接返回。
 func read_machine_guid(): string {
+    gLicDiagGuid = ""
     try {
-        var opened = w32.regOpenKey(w32.HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Cryptography", 0x20019)
-        if opened.handle == null { return "" }
+        var opened = w32.regOpenKey(w32.HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Cryptography", w32.KEY_READ)
+        if opened.errorCode != 0 {
+            gLicDiagGuid = "openErr=" + _str(opened.errorCode)
+            return ""
+        }
         Ptr hk = opened.handle
         var res = w32.regReadString(hk, "MachineGuid")
         w32.regCloseKey(hk)
-        if res.errorCode == 0 { return extract_guid(res.value) }
+        if res.errorCode != 0 {
+            gLicDiagGuid = "readErr=" + _str(res.errorCode)
+            return ""
+        }
+        string g = extract_guid(res.value)
+        if g == "" { gLicDiagGuid = "rawEmpty" }
+        return g
     } catch e {
+        gLicDiagGuid = "exc=" + _str(e)
         return ""
     }
-    return ""
 }
 
-// C 盘卷序列号：进程内 GetVolumeInformation（Sys.listVolumes 的 serial 就是它），格式化成 XXXX-XXXX
+// C 盘卷序列号：进程内 GetVolumeInformation，格式化成 XXXX-XXXX
+// ★ Sys.listVolumes() 返回 Array[Sys.VolumeInfo]（结构体数组，字段 root/serial 直接读），
+//   **不是** Dict 数组：按 Dict 强转再 .get() 取值会全部取空（a1a9682 实测读空的原因之一）。
+//   结构体类型在 Sys 模块内 ⇒ 用 `v is Sys.VolumeInfo => vi` 收窄解包后直读字段。
 func read_volume_serial(): string {
+    gLicDiagVol = ""
     try {
         Array vols = Sys.listVolumes()
+        gLicDiagVol = "n=" + _str(vols.len())
         int i = 0
         while i < vols.len() {
-            Dict v = vols[i] as Dict
-            string root = _str(v.get("root", "")).to_upper()
-            if root == "C:\\" or root == "C:" {
-                int sn = jsons.get_int(v, "serial", 0)
-                if sn > 0 {
-                    string hex8 = strings.pad_start(cm.int2hex(sn).to_upper(), 8, "0")
-                    return hex8.slice(0, 4) + "-" + hex8.slice(4, 8)
+            var v = vols[i]
+            if v is Sys.VolumeInfo => vi {
+                string root = vi.root.to_upper()
+                if root == "C:\\" or root == "C:" {
+                    if vi.serial > 0 {
+                        string hex8 = strings.pad_start(cm.int2hex(vi.serial).to_upper(), 8, "0")
+                        return hex8.slice(0, 4) + "-" + hex8.slice(4, 8)
+                    }
+                    gLicDiagVol = gLicDiagVol + " cSerial=0"
                 }
             }
             i = i + 1
         }
     } catch e {
+        gLicDiagVol = "exc=" + _str(e)
         return ""
     }
     return ""
@@ -216,8 +241,9 @@ export func current_machine_code(): string {
         if bios == "" { bios = extract_guid(value_of(snap, "BIOS_UUID")) }
         if vol == "" { vol = extract_serial(value_of(snap, "VOLUME_SERIAL")) }
     }
-    // 诊断日志（不写进授权文件）：哪段没读到一目了然，排查时把控制台这三行发回来即可
-    print("[lic] machineGuid=" + (if guid == "" then "EMPTY" else "ok") + " bios=" + (if bios == "" then "EMPTY" else "ok") + " vol=" + (if vol == "" then "EMPTY" else "ok") + "\n")
+    // 诊断日志（不写进授权文件）：哪段没读到一目了然，进程内读取的失败明细在括号里，排查时把这行发回来即可
+    print("[lic] machineGuid=" + (if guid == "" then "EMPTY" else "ok") + " bios=" + (if bios == "" then "EMPTY" else "ok") + " vol=" + (if vol == "" then "EMPTY" else "ok")
+        + " [guid:" + gLicDiagGuid + " vol:" + gLicDiagVol + "]\n")
     // 至少读到 2 段真实值才成码；缺的那段用固定占位哈希补齐（格式/YL1 三段不变）。
     //   为什么：BIOS 段只能走子进程兜底，个别机器（wmic 已移除/PowerShell 受限）可能始终取不到，
     //   若因一段缺失就整码为空，用户连机器码都复制不出来、无法授权。占位段在匹配时不计真实命中，

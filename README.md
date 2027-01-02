@@ -188,12 +188,15 @@ grep -rn "Leno 音乐下载器" --include="*.leno" . | grep -v "^./macos/"
 - **机器码口径**（`dl_license.leno`）：格式 `YL1-<32hex>-<32hex>-<32hex>`，三段依次是
   MachineGuid、BIOS UUID、C 盘卷序列号的 SHA-256 前 16 字节大写 hex。
   读取方式：优先**进程内读取**（不经子进程）—— MachineGuid 用 Win32 注册表 API 直读
-  `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`（普通用户可读，不需要管理员），
-  C 盘卷序列号用 `Sys.listVolumes()` 的 `serial`（进程内 `GetVolumeInformation`）格式化成 `XXXX-XXXX`；
+  `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`（普通用户可读，不需要管理员；
+  判成败看返回的 `errorCode`，不要用 `handle == null` 判空，打开失败时句柄为空指针、再读会异常）；
+  C 盘卷序列号用 `Sys.listVolumes()` 的 `serial`（进程内 `GetVolumeInformation`）格式化成 `XXXX-XXXX`
+  （注意：`listVolumes()` 返回的是 `Array[Sys.VolumeInfo]` 结构体数组、字段直接读，不是 Dict 数组，
+  按 Dict 强转 `.get()` 取值会全部取空）；
   BIOS UUID 没有进程内现成接口，才用子进程兜底（`wmic csproduct get UUID`，失败再走 PowerShell CIM 的 `-EncodedCommand`）。
   注意：`Sys.exec` 起子进程取机器码在单文件 exe 里实测读空（v0.2.15.1 前两版均出现过，
   2027-01-02 改为进程内读取，升版时不要改回“纯子进程命令读机器码”）；子进程命令里也不要嵌套 `cmd /c`、不要写转义引号。
-  排查时看控制台 `[lic]` 日志行（machineGuid/bios/vol 哪段 EMPTY 一目了然），不要靠猜。
+  排查时看控制台 `[lic]` 日志行（machineGuid/bios/vol 哪段 EMPTY、括号里进程内读取的失败错误码），不要靠猜。
   若只有一段（如 BIOS）取不到、另外两段真实值能读到，机器码仍可成码显示：缺的那段用固定占位
   字符串的 SHA-256 补齐（`YUNMUSIC-UNKNOWN-*`），格式不变；占位段在与授权比对时不计真实命中，
   靠另外两段真实命中放行。升版时不要改回“任一段为空就整码为空”，否则个别机器上用户连机器码都复制不出来。
