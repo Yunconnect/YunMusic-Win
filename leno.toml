@@ -28,3 +28,5 @@ LenoSys      = ">=0.1.0"
 LenoWeb      = ">=1.0.0"
 # web_gzip（LenoWeb 内部 `import "Compress"`；项目侧一并声明）
 LenoCompress = ">=0.2.0"
+# 一机一码进程内读注册表 MachineGuid（dl_license.leno 的 Win32 导入；Sys 内部也依赖它）
+LenoWin32    = ">=0.1.0"

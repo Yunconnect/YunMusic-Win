@@ -186,11 +186,14 @@ grep -rn "Leno 音乐下载器" --include="*.leno" . | grep -v "^./macos/"
   设置页「授权」页签复制机器码 → 发给云联软件科技（QQ:28272213）→ 用专用注册机粘贴机器码、
   选永久或限时（日期，或日期+时分）→ 生成 `license.dat` 发客户导入。注册机本体不要提交到本仓库，不要触发云编译。
 - **机器码口径**（`dl_license.leno`）：格式 `YL1-<32hex>-<32hex>-<32hex>`，三段依次是
-  MachineGuid、BIOS UUID、C 盘卷序列号的 SHA-256 前 16 字节大写 hex；读取顺序是
-  `reg query`（无引号路径，失败再试 `reg.exe` 完整路径）/ `wmic csproduct` / `vol C:` 三条独立命令优先，
-  任一为空再用一条 PowerShell 兜底（走 `-EncodedCommand`，不要拼 `-Command` 明文）。
-  注意：`Sys.exec` 在 Windows 会自动包 `cmd /c`，命令里不要再嵌套 `cmd /c`、不要写转义引号，
-  否则引号被吞会导致整条命令失败、机器码读空（v0.2.15.1 首版实测出现过此问题，2027-01-02 已修复，升版时不要改回带引号写法）。
+  MachineGuid、BIOS UUID、C 盘卷序列号的 SHA-256 前 16 字节大写 hex。
+  读取方式：优先**进程内读取**（不经子进程）—— MachineGuid 用 Win32 注册表 API 直读
+  `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`（普通用户可读，不需要管理员），
+  C 盘卷序列号用 `Sys.listVolumes()` 的 `serial`（进程内 `GetVolumeInformation`）格式化成 `XXXX-XXXX`；
+  BIOS UUID 没有进程内现成接口，才用子进程兜底（`wmic csproduct get UUID`，失败再走 PowerShell CIM 的 `-EncodedCommand`）。
+  注意：`Sys.exec` 起子进程取机器码在单文件 exe 里实测读空（v0.2.15.1 前两版均出现过，
+  2027-01-02 改为进程内读取，升版时不要改回“纯子进程命令读机器码”）；子进程命令里也不要嵌套 `cmd /c`、不要写转义引号。
+  排查时看控制台 `[lic]` 日志行（machineGuid/bios/vol 哪段 EMPTY 一目了然），不要靠猜。
   与授权比对时三段至少命中 2 段才算同机（换一块硬件、重装系统留一段对上也能过，这是刻意的）。
 - **授权文件位置**：`license.dat` 放在配置目录（与 `settings.json` 同目录，
   即 `%APPDATA%\LenoMusicDl\license.dat`）。不要改配置目录名 `LenoMusicDl` 来迁就授权文件；

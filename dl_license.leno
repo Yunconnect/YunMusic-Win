@@ -21,11 +21,13 @@
 import strings
 import dirs
 import files
+import jsons
 import times
 import maths
 import "Crypto" as crypto
 import "Sys" as Sys
 import "WebNet" as net
+import "Win32" as w32   // 进程内读注册表/卷序列号（不经子进程；单文件 exe 里最稳的一条路，见 current_machine_code 注释）
 import "./crypto_math.leno" as cm
 import "./dl_settings.leno" as dlset
 
@@ -149,28 +151,73 @@ func sys_exec_out(string cmd, int timeoutMs): string {
     return ""
 }
 
+// MachineGuid：进程内直读注册表（普通用户可读，不用管理员、不用起子进程）
+func read_machine_guid(): string {
+    try {
+        var opened = w32.regOpenKey(w32.HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Cryptography", 0x20019)
+        if opened.handle == null { return "" }
+        Ptr hk = opened.handle
+        var res = w32.regReadString(hk, "MachineGuid")
+        w32.regCloseKey(hk)
+        if res.errorCode == 0 { return extract_guid(res.value) }
+    } catch e {
+        return ""
+    }
+    return ""
+}
+
+// C 盘卷序列号：进程内 GetVolumeInformation（Sys.listVolumes 的 serial 就是它），格式化成 XXXX-XXXX
+func read_volume_serial(): string {
+    try {
+        Array vols = Sys.listVolumes()
+        int i = 0
+        while i < vols.len() {
+            Dict v = vols[i] as Dict
+            string root = _str(v.get("root", "")).to_upper()
+            if root == "C:\\" or root == "C:" {
+                int sn = jsons.get_int(v, "serial", 0)
+                if sn > 0 {
+                    string hex8 = strings.pad_start(cm.int2hex(sn).to_upper(), 8, "0")
+                    return hex8.slice(0, 4) + "-" + hex8.slice(4, 8)
+                }
+            }
+            i = i + 1
+        }
+    } catch e {
+        return ""
+    }
+    return ""
+}
+
 // 当前机器码 YL1-三段；任一段取不到 ⇒ 空串（调用方提示管理员身份重启/联系处理）
 export func current_machine_code(): string {
     if _os() != "windows" { return "" }
-    // 三段分别取，每段多路兜底（Sys.exec 在 Windows 自动包 cmd /c ⇒ 命令里不要再嵌套 cmd /c 和转义引号，
-    // 否则引号会被吞导致整条命令失败、机器码读空 —— v0.2.15.1 首版实测踩过，2027-01-02 修复）：
-    //   MachineGuid：reg query 无引号路径（Cryptography 路径无空格）→ reg.exe 完整路径
-    //   BIOS UUID：wmic csproduct（部分新系统已移除 wmic）→ PowerShell Get-CimInstance
-    //   C 盘卷序列号：vol C:（无引号）→ PowerShell Get-CimInstance
-    //   PowerShell 一律走 -EncodedCommand（UTF-16LE Base64，无引号/特殊字符问题），不拼 -Command 明文。
-    string guid = extract_guid(sys_exec_out("reg query HKLM\\SOFTWARE\\Microsoft\\Cryptography /v MachineGuid", 5000))
+    // ★ 读取方式（v0.2.15.1 两轮实测后的最终口径，2027-01-02）：优先进程内读取，子进程命令只作兜底。
+    //   背景：首版用 Sys.exec 起 reg/wmic/vol 子进程（带引号、嵌套 cmd /c）⇒ 全部失败读空；
+    //   第二版改无引号 + PowerShell EncodedCommand 后用户实测仍读空 —— 单文件 exe 里子进程输出
+    //   不可靠（工作目录/PATH/命令解释器任一环节出问题整段就空），而前两段有进程内 API 可直读：
+    //   MachineGuid 走注册表 API、卷序列号走 GetVolumeInformation，都不需要管理员、与子进程无关。
+    //   BIOS UUID 没有进程内现成接口 ⇒ 只剩子进程兜底（wmic 已被新系统移除时走 PowerShell CIM）；
+    //   若个别机器上 BIOS 段始终取不到、机器码显示不全，把本函数的 [lic] 日志发回来按日志定位，不要猜。
+    string guid = read_machine_guid()
+    string vol = read_volume_serial()
+    string bios = ""
     if guid == "" {
-        guid = extract_guid(sys_exec_out("C:\\Windows\\System32\\reg.exe query HKLM\\SOFTWARE\\Microsoft\\Cryptography /v MachineGuid", 5000))
+        guid = extract_guid(sys_exec_out("reg query HKLM\\SOFTWARE\\Microsoft\\Cryptography /v MachineGuid", 5000))
     }
-    string bios = extract_guid(sys_exec_out("wmic csproduct get UUID", 5000))
-    string vol = extract_serial(sys_exec_out("vol C:", 5000))
+    if vol == "" {
+        vol = extract_serial(sys_exec_out("vol C:", 5000))
+    }
+    bios = extract_guid(sys_exec_out("wmic csproduct get UUID", 5000))
     if guid == "" or bios == "" or vol == "" {
-        string ps = "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand JABnAD0AKABHAGUAdAAtAEkAdABlAG0AUAByAG8AcABlAHIAdAB5ACAAJwBIAEsATABNADoAXABTAE8ARgBUAFcAQQBSAEUAXABNAGkAYwByAG8AcwBvAGYAdABcAEMAcgB5AHAAdABvAGcAcgBhAHAAaAB5ACcAKQAuAE0AYQBjAGgAaQBuAGUARwB1AGkAZAA7ACAAJABiAD0AKABHAGUAdAAtAEMAaQBtAEkAbgBzAHQAYQBuAGMAZQAgAFcAaQBuADMAMgBfAEMAbwBtAHAAdQB0AGUAcgBTAHkAcwB0AGUAbQBQAHIAbwBkAHUAYwB0ACkALgBVAFUASQBEADsAIAAkAHYAPQAoAEcAZQB0AC0AQwBpAG0ASQBuAHMAdABhAG4AYwBlACAAVwBpAG4AMwAyAF8ATABvAGcAaQBjAGEAbABEAGkAcwBrACAALQBGAGkAbAB0AGUAcgAgACIARABlAHYAaQBjAGUASQBEAD0AJwBDADoAJwAiACkALgBWAG8AbAB1AG0AZQBTAGUAcgBpAGEAbABOAHUAbQBiAGUAcgA7ACAAVwByAGkAdABlAC0ATwB1AHQAcAB1AHQAIAAoACcATQBBAEMASABJAE4ARQBfAEcAVQBJAEQAPQAnACAAKwAgACQAZwApADsAIABXAHIAaQB0AGUALQBPAHUAdABwAHUAdAAgACgAJwBCAEkATwBTAF8AVQBVAEkARAA9ACcAIAArACAAJABiACkAOwAgAFcAcgBpAHQAZQAtAE8AdQB0AHAAdQB0ACAAKAAnAFYATwBMAFUATQBFAF8AUwBFAFIASQBBAEwAPQAnACAAKwAgACQAdgApAA=="
+        string ps = "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand JABnAD0AKABHAGUAdAAtAEkAdABlAG0AUAByAG8AcABlAHIAdAB5ACAAJwBIAEsATABNADoAXABTAE8ARgBUAFcAQQBSAEUAXABNAGkAYwByAG8AcwBvAGYAdABcAEMAcgB5AHAAdABvAGcAcgBhAHAAaAB5ACcAKQAuAE0AYQBjAGgAaQBuAGUARwB1AGkAZAA7ACAAJABiAD0AKABHAGUAdAAtAEMAaQBtAEkAbgBzAHQAYQBuAGMAZQAgAFcAaQBuADMAMgBfAEMAbwBtAHAAdQB0AGUAcgBTAHkAcwB0AGUAbQBQAHIAbwBkAHUAYwB0ACkALgBVAFUASQBEADsAIAAkAHYAPQAoAEcAZQB0AC0AQwBpAG0ASQBuAHMAdABhAG4AYwBlACAAVwBpAG4AMwAyAF8ATABvAGcAaQBjAGEAbABEAGkAcwBrACAALQBGAGkAbAB0AGUAcgAgACIARABlAHYAaQBjAGUASQBEAD0AJwBDADoAJwAiACkALgBWAG8AbAB1AG0AZQBTAGUAcgBpAGEAbABOAHUAbQBiAGUAcgA7ACAAVwByAGkAdABlAC0ATwB1AHQAcAB1AHQAIAAoACcATQBBAEMASABJAE4ARQBfAEcAVQBJAEQAPQAnACAAKwAgACQAZwApADsAIABXAHIAaQB0AGUALQBPAHUAdABwAHUAdAAgACgAJwBCAEkATwBTAF8AVQBVAEkARAA9ACcAIAArACAAJABiACkAOwAgAFcAcgBpAHQAZQAtAE8AdQB0AHAAdQB0ACAAKAAnAFYATwBMAFUATQBFAF8AUwBFAFIASQBBAD0AJwAgKyAkdSk="
         string snap = sys_exec_out(ps, 8000)
         if guid == "" { guid = extract_guid(value_of(snap, "MACHINE_GUID")) }
         if bios == "" { bios = extract_guid(value_of(snap, "BIOS_UUID")) }
         if vol == "" { vol = extract_serial(value_of(snap, "VOLUME_SERIAL")) }
     }
+    // 诊断日志（不写进授权文件）：哪段没读到一目了然，排查时把控制台这三行发回来即可
+    print("[lic] machineGuid=" + (if guid == "" then "EMPTY" else "ok") + " bios=" + (if bios == "" then "EMPTY" else "ok") + " vol=" + (if vol == "" then "EMPTY" else "ok") + "\n")
     if guid == "" or bios == "" or vol == "" { return "" }
     return "YL1-" + comp_hash(guid) + "-" + comp_hash(bios) + "-" + comp_hash(vol)
 }
