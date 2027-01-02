@@ -108,6 +108,19 @@ func extract_serial(string v): string {
         if ok { return s }
         i = i + 1
     }
+    // 兜底：无横杠 8 位十六进制（个别 PowerShell/驱动输出不带横杠）⇒ 拼成 XXXX-XXXX 归一化再哈希
+    int j = 0
+    while j + 8 <= low.len() {
+        string s8 = low.slice(j, j + 8)
+        bool ok8 = true
+        int k8 = 0
+        while k8 < 8 {
+            if strings.find("0123456789abcdef", s8.slice(k8, k8 + 1)) < 0 { ok8 = false }
+            k8 = k8 + 1
+        }
+        if ok8 { return s8.slice(0, 4) + "-" + s8.slice(4, 8) }
+        j = j + 1
+    }
     return ""
 }
 
@@ -139,15 +152,20 @@ func sys_exec_out(string cmd, int timeoutMs): string {
 // 当前机器码 YL1-三段；任一段取不到 ⇒ 空串（调用方提示管理员身份重启/联系处理）
 export func current_machine_code(): string {
     if _os() != "windows" { return "" }
-    // 三条独立命令分别取（与阿里参考 MachineCode.current 的回退口径一致）：
-    //   MachineGuid 走 reg query（HKLM 普通用户可读，不必起 PowerShell）；
-    //   BIOS UUID 走 wmic csproduct；C 盘卷序列号走 vol C:。
-    //   任一条失败只影响该段，再用 PowerShell 兜底补那一段。
-    string guid = extract_guid(sys_exec_out("reg query \"HKLM\\SOFTWARE\\Microsoft\\Cryptography\" /v MachineGuid", 4000))
-    string bios = extract_guid(sys_exec_out("wmic csproduct get UUID", 4000))
-    string vol = extract_serial(sys_exec_out("cmd /c vol C:", 4000))
+    // 三段分别取，每段多路兜底（Sys.exec 在 Windows 自动包 cmd /c ⇒ 命令里不要再嵌套 cmd /c 和转义引号，
+    // 否则引号会被吞导致整条命令失败、机器码读空 —— v0.2.15.1 首版实测踩过，2027-01-02 修复）：
+    //   MachineGuid：reg query 无引号路径（Cryptography 路径无空格）→ reg.exe 完整路径
+    //   BIOS UUID：wmic csproduct（部分新系统已移除 wmic）→ PowerShell Get-CimInstance
+    //   C 盘卷序列号：vol C:（无引号）→ PowerShell Get-CimInstance
+    //   PowerShell 一律走 -EncodedCommand（UTF-16LE Base64，无引号/特殊字符问题），不拼 -Command 明文。
+    string guid = extract_guid(sys_exec_out("reg query HKLM\\SOFTWARE\\Microsoft\\Cryptography /v MachineGuid", 5000))
+    if guid == "" {
+        guid = extract_guid(sys_exec_out("C:\\Windows\\System32\\reg.exe query HKLM\\SOFTWARE\\Microsoft\\Cryptography /v MachineGuid", 5000))
+    }
+    string bios = extract_guid(sys_exec_out("wmic csproduct get UUID", 5000))
+    string vol = extract_serial(sys_exec_out("vol C:", 5000))
     if guid == "" or bios == "" or vol == "" {
-        string ps = "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"$g=(Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Cryptography').MachineGuid; $b=(Get-CimInstance Win32_ComputerSystemProduct).UUID; $v=(Get-CimInstance Win32_LogicalDisk -Filter \\\"DeviceID='C:'\\\").VolumeSerialNumber; Write-Output ('MACHINE_GUID=' + $g); Write-Output ('BIOS_UUID=' + $b); Write-Output ('VOLUME_SERIAL=' + $v)\""
+        string ps = "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand JABnAD0AKABHAGUAdAAtAEkAdABlAG0AUAByAG8AcABlAHIAdAB5ACAAJwBIAEsATABNADoAXABTAE8ARgBUAFcAQQBSAEUAXABNAGkAYwByAG8AcwBvAGYAdABcAEMAcgB5AHAAdABvAGcAcgBhAHAAaAB5ACcAKQAuAE0AYQBjAGgAaQBuAGUARwB1AGkAZAA7ACAAJABiAD0AKABHAGUAdAAtAEMAaQBtAEkAbgBzAHQAYQBuAGMAZQAgAFcAaQBuADMAMgBfAEMAbwBtAHAAdQB0AGUAcgBTAHkAcwB0AGUAbQBQAHIAbwBkAHUAYwB0ACkALgBVAFUASQBEADsAIAAkAHYAPQAoAEcAZQB0AC0AQwBpAG0ASQBuAHMAdABhAG4AYwBlACAAVwBpAG4AMwAyAF8ATABvAGcAaQBjAGEAbABEAGkAcwBrACAALQBGAGkAbAB0AGUAcgAgACIARABlAHYAaQBjAGUASQBEAD0AJwBDADoAJwAiACkALgBWAG8AbAB1AG0AZQBTAGUAcgBpAGEAbABOAHUAbQBiAGUAcgA7ACAAVwByAGkAdABlAC0ATwB1AHQAcAB1AHQAIAAoACcATQBBAEMASABJAE4ARQBfAEcAVQBJAEQAPQAnACAAKwAgACQAZwApADsAIABXAHIAaQB0AGUALQBPAHUAdABwAHUAdAAgACgAJwBCAEkATwBTAF8AVQBVAEkARAA9ACcAIAArACAAJABiACkAOwAgAFcAcgBpAHQAZQAtAE8AdQB0AHAAdQB0ACAAKAAnAFYATwBMAFUATQBFAF8AUwBFAFIASQBBAEwAPQAnACAAKwAgACQAdgApAA=="
         string snap = sys_exec_out(ps, 8000)
         if guid == "" { guid = extract_guid(value_of(snap, "MACHINE_GUID")) }
         if bios == "" { bios = extract_guid(value_of(snap, "BIOS_UUID")) }

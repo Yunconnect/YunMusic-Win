@@ -187,7 +187,10 @@ grep -rn "Leno 音乐下载器" --include="*.leno" . | grep -v "^./macos/"
   选永久或限时（日期，或日期+时分）→ 生成 `license.dat` 发客户导入。注册机本体不要提交到本仓库，不要触发云编译。
 - **机器码口径**（`dl_license.leno`）：格式 `YL1-<32hex>-<32hex>-<32hex>`，三段依次是
   MachineGuid、BIOS UUID、C 盘卷序列号的 SHA-256 前 16 字节大写 hex；读取顺序是
-  `reg query` / `wmic` / `vol C:` 三条独立命令优先，任一为空再用一条 PowerShell 兜底。
+  `reg query`（无引号路径，失败再试 `reg.exe` 完整路径）/ `wmic csproduct` / `vol C:` 三条独立命令优先，
+  任一为空再用一条 PowerShell 兜底（走 `-EncodedCommand`，不要拼 `-Command` 明文）。
+  注意：`Sys.exec` 在 Windows 会自动包 `cmd /c`，命令里不要再嵌套 `cmd /c`、不要写转义引号，
+  否则引号被吞会导致整条命令失败、机器码读空（v0.2.15.1 首版实测出现过此问题，2027-01-02 已修复，升版时不要改回带引号写法）。
   与授权比对时三段至少命中 2 段才算同机（换一块硬件、重装系统留一段对上也能过，这是刻意的）。
 - **授权文件位置**：`license.dat` 放在配置目录（与 `settings.json` 同目录，
   即 `%APPDATA%\LenoMusicDl\license.dat`）。不要改配置目录名 `LenoMusicDl` 来迁就授权文件；
