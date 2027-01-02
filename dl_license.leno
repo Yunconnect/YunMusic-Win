@@ -302,7 +302,14 @@ export func rsa_verify(string payload, string sigB64): bool {
     if i >= em.len() { return false }
     int tailLen = 19 + 32
     if em.len() - (i + 1) != tailLen { return false }
-    string tailHex = crypto.bytes_to_hex(em.slice(i + 1, em.len()))
+    // 取尾部 51 字节（DigestInfo 前缀 + SHA256）：Array[int] 没有 .slice() ⇒ 循环拼新数组（等价切片）
+    Array[int] tail = []
+    int ti = i + 1
+    while ti < em.len() {
+        tail.add(em[ti])
+        ti = ti + 1
+    }
+    string tailHex = crypto.bytes_to_hex(tail)
     string expect = SHA256_DER_PREFIX + crypto.sha256(payload)
     return tailHex.to_lower() == expect.to_lower()
 }
