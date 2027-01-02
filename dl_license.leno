@@ -218,8 +218,19 @@ export func current_machine_code(): string {
     }
     // 诊断日志（不写进授权文件）：哪段没读到一目了然，排查时把控制台这三行发回来即可
     print("[lic] machineGuid=" + (if guid == "" then "EMPTY" else "ok") + " bios=" + (if bios == "" then "EMPTY" else "ok") + " vol=" + (if vol == "" then "EMPTY" else "ok") + "\n")
-    if guid == "" or bios == "" or vol == "" { return "" }
-    return "YL1-" + comp_hash(guid) + "-" + comp_hash(bios) + "-" + comp_hash(vol)
+    // 至少读到 2 段真实值才成码；缺的那段用固定占位哈希补齐（格式/YL1 三段不变）。
+    //   为什么：BIOS 段只能走子进程兜底，个别机器（wmic 已移除/PowerShell 受限）可能始终取不到，
+    //   若因一段缺失就整码为空，用户连机器码都复制不出来、无法授权。占位段在匹配时不计真实命中，
+    //   与"至少 2 段一致"口径天然契合：后来该段能读到时按真实值比对，另外两段真实命中已足够放行 ✓
+    int realCount = 0
+    if guid != "" { realCount = realCount + 1 }
+    if bios != "" { realCount = realCount + 1 }
+    if vol != "" { realCount = realCount + 1 }
+    if realCount < 2 { return "" }
+    string gPart = if guid == "" then comp_hash("YUNMUSIC-UNKNOWN-GUID") else comp_hash(guid)
+    string bPart = if bios == "" then comp_hash("YUNMUSIC-UNKNOWN-BIOS") else comp_hash(bios)
+    string vPart = if vol == "" then comp_hash("YUNMUSIC-UNKNOWN-VOL") else comp_hash(vol)
+    return "YL1-" + gPart + "-" + bPart + "-" + vPart
 }
 
 // 机器码拆三段（格式不对 ⇒ 空数组）
