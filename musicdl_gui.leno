@@ -1198,8 +1198,8 @@ struct MusicDlApp {
         licwin.show_license_overlay(win, r.status, r.message, code, func() {
             licGateOpen = false
             lic.LicResult again = lic.verify_current(-1)
-            if again.valid {
-                licPerm = lic.is_permanent(again.lic)
+            if again.valid and again.lic is lic.LicInfo => againInfo {
+                licPerm = lic.is_permanent(againInfo)
                 licTicks = 0
                 stateLbl.set_text("授权已更新，继续使用云联音乐宝盒")
             }
@@ -1373,8 +1373,8 @@ struct MusicDlApp {
         //   失败 ⇒ 打开拦截浮层并冻结 onTick；浮层「关闭」⇒ 真退出（见 licenseGate）；
         //   浮层内导入授权成功 ⇒ 回调放行（licGateOpen=false）继续正常使用 ✓
         lic.LicResult lic0 = lic.verify_current(-1)
-        if lic0.valid {
-            licPerm = lic.is_permanent(lic0.lic)
+        if lic0.valid and lic0.lic is lic.LicInfo => lic0Info {
+            licPerm = lic.is_permanent(lic0Info)
         } eif _env("YUNMUSIC_SKIP_LICENSE") == null {
             licenseGate(lic0)
         }

@@ -467,7 +467,7 @@ export struct LicResult {
     bool valid = false
     string status = "INVALID"   // VALID / MISSING / EXPIRED / TIME_UNAVAILABLE / INVALID
     string message = ""
-    LicInfo lic = new LicInfo()
+    LicInfo? lic = null   // struct 字段默认值必须是常量 ⇒ 对象字段只能可空、用处判空（校验通过/到期时才赋值）
     string machineCode = ""
 }
 

@@ -363,10 +363,10 @@ func build_body(Window parent, string defaultCache, OverlayDialog ov, func(DlSet
     var rootLic = SDL3.createVBox({x: 0, y: 0, w: dw - 52, h: 1, pad_x: 4, pad_y: 0, spacing: 8})
     lic.LicResult licNow = lic.verify_current(-1)
     string licState = licNow.message
-    if licNow.valid {
-        string expTxt = licNow.lic.expiresAt
-        if lic.is_permanent(licNow.lic) { expTxt = "永久" }
-        licState = "授权有效（编号 " + licNow.lic.licenseId + "；期限 " + expTxt + "）"
+    if licNow.valid and licNow.lic is lic.LicInfo => licInfoNow {
+        string expTxt = licInfoNow.expiresAt
+        if lic.is_permanent(licInfoNow) { expTxt = "永久" }
+        licState = "授权有效（编号 " + licInfoNow.licenseId + "；期限 " + expTxt + "）"
     }
     rootLic.add(SDL3.createLabel({text: "云联音乐宝盒一机一码授权", font_size: 13}), {grow: 0, shrink: 0, align: 0})
     Label licStateLbl = SDL3.createLabel({text: licState, font_size: 12, wrap: true, wrap_w: wrapW})
